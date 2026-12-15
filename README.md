@@ -27,6 +27,9 @@ go build -o bin/agent-ledger .
 ./bin/agent-ledger verify
 ./bin/agent-ledger status
 
+# 只读核对历史账本中的 Claude 回复块和 Codex 累计快照
+./bin/agent-ledger audit --json
+
 # 核心报表
 ./bin/agent-ledger report daily
 ./bin/agent-ledger report sessions
@@ -50,6 +53,7 @@ import
 status
 doctor
 verify
+audit [claude|codex]
 repair-codex
 repair-history
 export
@@ -58,6 +62,8 @@ vacuum
 serve
 report daily|weekly|monthly|models|channels|sources|providers|projects|sessions
 ```
+
+旧账本可以先运行 `audit`。核对可修正的历史用量、备份和事务执行步骤见 [CLI 参考](docs/cli-reference.md#旧账本的回复与计数修正)。
 
 所有 report 支持：
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 新增只读 `audit` 和 `repair-history --responses`。执行历史修正时核对已预览清单的摘要。
+- Claude Code 沿原生父引用合并同一回复的内容块，保留最终输出。缓存写入时长可由完整的 message 分项补齐。
+- Codex 识别同轮交错的累计计数、重复快照及已核实的响应副本。分叉日志支持原生线程边界和父会话末段匹配。
+- 补充 Gemini 3.5 Flash-Lite 标准价和 GPT-6 Astra、GPT-6.1 Sol 的 ultrafast 估算费率。
+
 - Codex 识别 `history_base` 指向的前段和分叉边界，只计新增用量。多段父线程可依据子会话的独立起始计数解除歧义。
 - Claude Code 在跨批次导入和合并时核对复制的历史消息。新增 `repair-history`，可预览和修复有证据的历史重复。
 - 对具有原生会话及事件身份的日志，移动目录后可凭一致的原始记录和用量识别已有事件。
