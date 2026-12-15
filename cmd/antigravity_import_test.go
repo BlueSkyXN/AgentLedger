@@ -438,3 +438,24 @@ func TestAntigravityFoldsTransitiveAliasesBeforeWriting(t *testing.T) {
 	}
 	assertAGYLedger(t, database, 1, 110, 40, 1700000000000)
 }
+
+func TestAntigravityImportRollsBackOnWriteFailure(t *testing.T) {
+	first, second := filepath.Join(t.TempDir(), "first.db"), filepath.Join(t.TempDir(), "second.db")
+	agySource(t, first, agyUsage("first", "", false))
+	agySource(t, second, agyUsage("second", "", false))
+	database := agyLedger(t)
+	agyExec(t, database.Conn(), `CREATE TEMP TRIGGER fail_second BEFORE INSERT ON usage_events
+		WHEN (SELECT count(*) FROM usage_events)>0 BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END`)
+	got := importAdapterFiles(database, adapters.NewAntigravityAdapter(), []string{first, second}, time.Time{})
+	if got.added != 0 || got.updated != 0 || len(got.warnings) != 1 || !strings.Contains(got.warnings[0], "database write failed") {
+		t.Fatalf("failed batch: %+v", got)
+	}
+	var n int
+	if err := database.Conn().QueryRow("SELECT count(*) FROM usage_events").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("rows=%d err=%v", n, err)
+	}
+	agyExec(t, database.Conn(), "DROP TRIGGER fail_second")
+	if got := agyImport(t, database, first, second); got.added != 2 {
+		t.Fatalf("retry after rollback: %+v", got)
+	}
+}

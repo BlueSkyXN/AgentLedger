@@ -82,15 +82,20 @@ func (d *Database) FinishImportRunWithStatus(runID string, filesScanned, eventsA
 // A rejected event is never written and returns status "rejected" plus a
 // *RejectError so import can count it and continue the rest of the run.
 func (d *Database) UpsertEvent(event *model.UsageEvent) (string, error) {
-	return d.upsertEvent(event, nil)
+	return d.upsertEvent(event, nil, nil)
 }
 
 // UpsertEventReplacing atomically replaces source records proven to be covered by a summary.
 func (d *Database) UpsertEventReplacing(event *model.UsageEvent, coveredIDs []string) (string, error) {
-	return d.upsertEvent(event, coveredIDs)
+	return d.upsertEvent(event, coveredIDs, nil)
 }
 
-func (d *Database) upsertEvent(event *model.UsageEvent, coveredIDs []string) (status string, err error) {
+// UpsertClaudeResponse 兼容旧版只保留完整末块的情况。识别已有用量，不删除旧行。
+func (d *Database) UpsertClaudeResponse(event *model.UsageEvent, blocks []*model.UsageEvent) (string, error) {
+	return d.upsertEvent(event, nil, blocks)
+}
+
+func (d *Database) upsertEvent(event *model.UsageEvent, coveredIDs []string, blocks []*model.UsageEvent) (status string, err error) {
 	incoming := canonicalParserEvent(normalizedEvent(event))
 	if err := ValidateEvent(incoming); err != nil {
 		return ReconcileRejected, err
@@ -117,6 +122,21 @@ func (d *Database) upsertEvent(event *model.UsageEvent, coveredIDs []string) (st
 	if err != nil {
 		return "", err
 	}
+	if len(blocks) > 0 && (existing == nil || existing.AccountingProfile != incoming.AccountingProfile) {
+		for _, block := range blocks {
+			if existing != nil && existing.EventID != block.EventID {
+				continue
+			}
+			alias, lookupErr := reviewedObservation(tx, block)
+			if lookupErr != nil {
+				return "", lookupErr
+			}
+			if alias != nil && claudeResponseAlias(incoming, block, alias) {
+				_ = tx.Rollback()
+				return ReconcileSkipped, nil
+			}
+		}
+	}
 	if isAntigravityEvent(incoming) {
 		existing, err = selectAntigravityMatch(tx, incoming, existing)
 		if err != nil {
@@ -127,13 +147,19 @@ func (d *Database) upsertEvent(event *model.UsageEvent, coveredIDs []string) (st
 		}
 	}
 	if existing == nil {
-		duplicate, semErr := selectSemanticDuplicate(tx, incoming)
+		match, duplicate, semErr := selectSemanticMatch(tx, incoming)
 		if semErr != nil {
+			if IsRejectError(semErr) {
+				return ReconcileRejected, semErr
+			}
 			return "", semErr
 		}
 		if duplicate {
 			_ = tx.Rollback()
 			return ReconcileSkipped, nil
+		}
+		if match != nil {
+			existing, incoming = match, withCodexTier(match, incoming)
 		}
 	}
 
@@ -399,7 +425,8 @@ func reconcile(existing, incoming *model.UsageEvent) (*model.UsageEvent, string,
 	if existing.TimestampMs != incoming.TimestampMs {
 		return nil, ReconcileRejected, reject("timestamp_conflict")
 	}
-	if existing.SessionKey != incoming.SessionKey || knownConflict(existing.SessionID, incoming.SessionID) || knownConflict(existing.SessionPathID, incoming.SessionPathID) {
+	if existing.SessionKey != incoming.SessionKey || knownConflict(existing.SessionID, incoming.SessionID) ||
+		(knownConflict(existing.SessionPathID, incoming.SessionPathID) && !sameCodexRollout(existing, incoming) && !sameNativeLog(existing, incoming)) {
 		return nil, ReconcileRejected, reject("session_conflict")
 	}
 	if existing.Channel != incoming.Channel || existing.SourceProduct != incoming.SourceProduct {
@@ -408,11 +435,22 @@ func reconcile(existing, incoming *model.UsageEvent) (*model.UsageEvent, string,
 	if existing.EventGranularity != incoming.EventGranularity {
 		return nil, ReconcileRejected, reject("granularity_conflict")
 	}
+	if claudeResponseGrowth(incoming, existing) {
+		return existing, ReconcileSkipped, nil
+	}
+	if claudeResponseGrowth(existing, incoming) {
+		projected := *existing
+		projected.ParserVersion = incoming.ParserVersion
+		projected.OutputTokens, projected.TotalTokens = incoming.OutputTokens, incoming.TotalTokens
+		existing = &projected
+		upgraded = true
+	}
 	if !sameTokenUsage(existing, incoming) || optionalIntConflict(existing.SourceTotalTokens, incoming.SourceTotalTokens) || optionalIntConflict(existing.RawInputTokens, incoming.RawInputTokens) || optionalIntConflict(existing.CacheCreation1hTokens, incoming.CacheCreation1hTokens) {
 		return nil, ReconcileRejected, reject("token_conflict")
 	}
 	tierEnrichment := compatibleCodexTierProfiles(existing, incoming)
-	if knownConflict(existing.TokenAccountingMethod, incoming.TokenAccountingMethod) || knownConflict(existing.AccountingProfile, incoming.AccountingProfile) && !tierEnrichment {
+	originEnrichment := claudeProfileUpgrade(existing, incoming)
+	if knownConflict(existing.TokenAccountingMethod, incoming.TokenAccountingMethod) || knownConflict(existing.AccountingProfile, incoming.AccountingProfile) && !tierEnrichment && !originEnrichment {
 		return nil, ReconcileRejected, reject("accounting_conflict")
 	}
 	if knownConflict(existing.Provider, incoming.Provider) {
@@ -445,7 +483,8 @@ func reconcile(existing, incoming *model.UsageEvent) (*model.UsageEvent, string,
 	}
 	contentChanged = fillKnownString(&canonical.Provider, incoming.Provider) || contentChanged
 	contentChanged = fillString(&canonical.TokenAccountingMethod, incoming.TokenAccountingMethod) || contentChanged
-	if tierEnrichment && model.ServiceTierFromAccountingProfile(existing.Channel, existing.AccountingProfile) == "" {
+	if (originEnrichment && existing.AccountingProfile == claudeProfile) ||
+		(tierEnrichment && model.ServiceTierFromAccountingProfile(existing.Channel, existing.AccountingProfile) == "") {
 		canonical.AccountingProfile = incoming.AccountingProfile
 		contentChanged = true
 	}
@@ -481,7 +520,8 @@ func reconcile(existing, incoming *model.UsageEvent) (*model.UsageEvent, string,
 		}
 		// An observation without the cache TTL split (older parser or a legacy
 		// v3 database) is the same fact with less detail, not a conflict.
-		if tierEnrichment && model.ServiceTierFromAccountingProfile(incoming.Channel, incoming.AccountingProfile) == "" {
+		if (originEnrichment && incoming.AccountingProfile == claudeProfile) ||
+			(tierEnrichment && model.ServiceTierFromAccountingProfile(incoming.Channel, incoming.AccountingProfile) == "") {
 			return existing, ReconcileSkipped, nil
 		}
 		if lacksOnlyKnownCacheTTLSplit(existing, incoming) {
@@ -645,29 +685,44 @@ func selectEvent(queryer interface {
 	return scanEvent(queryer.QueryRow(`SELECT `+eventColumns+` FROM usage_events WHERE event_id = ?`, eventID))
 }
 
-func selectSemanticDuplicate(queryer interface {
+func selectSemanticMatch(queryer interface {
 	Query(query string, args ...any) (*sql.Rows, error)
-}, event *model.UsageEvent) (bool, error) {
-	key, ok := semanticKeyForEvent(event)
-	if !ok {
-		return false, nil
+}, event *model.UsageEvent) (*model.UsageEvent, bool, error) {
+	key, keyed := semanticLookupKey(event)
+	if !keyed && (event.Channel != "claude" || event.MessageID == "" || !isCanonicalSHA256(event.RawSHA256)) {
+		return nil, false, nil
 	}
-	rows, err := queryer.Query(`SELECT `+eventColumns+` FROM usage_events
-        WHERE session_key = ? AND timestamp_ms = ?`, event.SessionKey, event.TimestampMs)
+	// 归档会改变路径派生的 session_key。用通道和来源时间索引定位，再校验完整会话和用量事实。
+	query := `SELECT ` + eventColumns + ` FROM usage_events WHERE channel = ? AND timestamp_ms = ?`
+	lookupID := event.SessionID
+	if event.Channel == "claude" {
+		lookupID = event.MessageID
+		query += ` AND message_id = ?`
+	} else {
+		query += ` AND COALESCE(session_id, '') = ?`
+	}
+	rows, err := queryer.Query(query, event.Channel, event.TimestampMs, lookupID)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	defer rows.Close()
+	var candidates []*model.UsageEvent
 	for rows.Next() {
 		candidate, err := scanEvent(rows)
 		if err != nil {
-			return false, err
+			return nil, false, err
 		}
-		if candidateKey, ok := semanticKeyForEvent(candidate); ok && candidateKey == key {
-			return true, nil
+		if claudePathAlias(candidate, event) {
+			return nil, true, nil
+		}
+		if candidateKey, ok := semanticLookupKey(candidate); keyed && ok && candidateKey == key {
+			candidates = append(candidates, candidate)
 		}
 	}
-	return false, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	return matchSemantic(event, candidates)
 }
 
 func listEvents(queryer interface {
@@ -923,9 +978,19 @@ func (d *Database) MergeFrom(incomingPath string) (result MergeResult, err error
 			}
 			existing = matched
 		}
-		if existing == nil && semanticIndex.contains(incoming) {
-			actions = append(actions, mergeAction{status: ReconcileSkipped})
-			continue
+		if existing == nil {
+			match, duplicate, matchErr := semanticIndex.match(incoming)
+			if matchErr != nil {
+				conflictCounts["codex_tier_ambiguous"]++
+				continue
+			}
+			if duplicate {
+				actions = append(actions, mergeAction{status: ReconcileSkipped})
+				continue
+			}
+			if match != nil {
+				existing, incoming = match, withCodexTier(match, incoming)
+			}
 		}
 		canonical, status, decisionErr := reconcile(existing, incoming)
 		if decisionErr != nil {

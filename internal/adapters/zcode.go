@@ -44,7 +44,8 @@ var zcodeRequiredSessionColumns = map[string]bool{"id": true, "path": true, "dir
 // session project path); message bodies, raw_usage_json,
 // provider_metadata_json, and model-io rollout logs are never touched.
 type ZCodeAdapter struct {
-	skippedRows map[string]int64
+	skippedRows      map[string]int64
+	unknownReasoning int64
 }
 
 func NewZCodeAdapter() *ZCodeAdapter {
@@ -161,6 +162,9 @@ func (a *ZCodeAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parsed
 		record, reason := zcodeRecordFromRow(row, attemptIndex, providerTotalPtr, path)
 		if record != nil {
 			records = append(records, record)
+			if record.ObservabilityLevel == "partial" {
+				a.unknownReasoning++
+			}
 		} else if reason != "" {
 			diagnostics.add(reason)
 		}
@@ -208,13 +212,10 @@ func zcodeRecordFromRow(row zcodeUsageRow, attemptIndex sql.NullInt64, providerT
 	if input < 0 || output < 0 || reasoning < 0 || cacheCreation < 0 || cacheRead < 0 || total < 0 {
 		return nil, "invalid_token_totals"
 	}
-	if cacheCreation+cacheRead > input || reasoning > output {
+	if cacheCreation > input || cacheRead > input-cacheCreation || reasoning > output && providerTotal == nil {
 		return nil, "invalid_token_details"
 	}
-	// Source invariants: cached tokens are part of input_tokens, reasoning is
-	// part of output_tokens, and the authoritative totals must agree with the
-	// component columns. Rows that violate this are skipped, never repaired.
-	if row.computedTotalTokens != input+output {
+	if row.computedTotalTokens < input || row.computedTotalTokens-input != output {
 		return nil, "invalid_token_totals"
 	}
 	if providerTotal != nil && *providerTotal != row.computedTotalTokens {
@@ -222,6 +223,12 @@ func zcodeRecordFromRow(row zcodeUsageRow, attemptIndex sql.NullInt64, providerT
 	}
 	if total == 0 {
 		return nil, "zero_usage"
+	}
+	observability := "full"
+	if reasoning > output {
+		// 两个总量与输入、输出一致时可保留请求。推理拆分不可信，不能再加到输出上。
+		reasoning = 0
+		observability = "partial"
 	}
 
 	attempt := int64(0)
@@ -260,7 +267,7 @@ func zcodeRecordFromRow(row zcodeUsageRow, attemptIndex sql.NullInt64, providerT
 		SourceTotalTokens:     int64Ptr(total),
 		RawInputTokens:        int64Ptr(input),
 		SourceProduct:         zcodeSourceProductSuffix,
-		ObservabilityLevel:    "full",
+		ObservabilityLevel:    observability,
 		TokenAccountingMethod: model.AccZCodeModelUsage,
 		AccountingProfile:     zcodeAccountingProfile,
 		FingerprintJSON:       string(rawJSON),
@@ -408,6 +415,11 @@ func (d *zcodeParseDiagnostics) warnings() []string {
 
 func (a *ZCodeAdapter) ImportDiagnostics() []ImportDiagnostic {
 	diagnostics := make([]ImportDiagnostic, 0, len(a.skippedRows))
+	if a.unknownReasoning > 0 {
+		diagnostics = append(diagnostics, ImportDiagnostic{
+			Code: "zcode_reasoning_split_unknown", Unit: ImportDiagnosticUnitCount, Count: a.unknownReasoning,
+		})
+	}
 	for reason, count := range a.skippedRows {
 		if count > 0 {
 			diagnostics = append(diagnostics, ImportDiagnostic{

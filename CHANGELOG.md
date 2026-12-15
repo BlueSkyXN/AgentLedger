@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.4.3
+
+### Added
+
+- 新增只读 `audit` 和 `repair-history --responses`。执行历史修正时核对已预览清单的摘要。
+- 新增 `repair-codex` 和 `repair-history`，可预览并按来源证据修复旧账本中的归档副本、分段计量和共享历史重复。
+- `report models --unpriced` 可查看尚未计价的模型和 Token，配合 `--last-import` 只检查最近一轮新增事件。
+
+### Fixed
+
+- Claude Code 沿原生父引用合并同一回复的内容块，保留最终输出。缓存写入时长可由完整的 message 分项补齐。
+- Codex 识别同轮交错的累计计数、重复快照及已核实的响应副本。分叉日志支持原生线程边界和父会话末段匹配。
+- Codex 识别 `history_base` 指向的前段和分叉边界，只计新增用量。多段父线程可依据子会话的独立起始计数解除歧义。
+- Claude Code 在跨批次导入和合并时核对复制的历史消息。
+- 对具有原生会话及事件身份的日志，移动目录后可凭一致的原始记录和用量识别已有事件。
+- Codex 导入和合并跨活动目录与归档目录核对累计用量。
+- Codex 日志行号变化时，若旧版记录只缺服务档位且能唯一匹配，则补齐计价信息，避免重复累计。
+- ZCode 推理分项超出输出时，在供应商总量和输入输出可相互验证的情况下保留用量并标记拆分未知。
+
+### Changed
+
+- Antigravity 导入按批次建立别名索引，减少重复扫描。
+- 补充 Gemini 3.5 Flash-Lite 标准价和 GPT-6 Astra、GPT-6.1 Sol 的 ultrafast 估算费率。
+- 估算价表中 GLM-5.4 沿用 GLM-5.3 费率，GPT-6.3 Astra 沿用 GPT-6.2 Astra 的标准、快速、批量和长上下文费率。
+- `tx-deepseek-v4-1-flash` 和 `tx-deepseek-v4-pro` 分别按 DeepSeek V4.1 Flash 和 V4 Pro 的现有费率估算，报表保留原模型名。
+
 ## v0.4.2
 
 ### Added

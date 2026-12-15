@@ -8,7 +8,7 @@ func NormalizeServiceTier(value string) string {
 		return "priority"
 	case "default", "standard":
 		return "default"
-	case "flex", "batch":
+	case "flex", "batch", "ultrafast":
 		return strings.ToLower(strings.TrimSpace(value))
 	default:
 		return ""

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"text/tabwriter"
 
@@ -13,6 +14,8 @@ import (
 )
 
 type Filters struct {
+	LastImport      bool
+	Unpriced        bool
 	Since           string
 	Until           string
 	Channel         string
@@ -35,7 +38,13 @@ func Generate(conn *sql.DB, reportType string, filters Filters, asJSON bool) err
 	if costMode != "estimated" && costMode != "none" {
 		return fmt.Errorf("unsupported --cost %q: expected estimated or none", filters.CostMode)
 	}
-	if filters.PricingExplicit {
+	if (filters.LastImport || filters.Unpriced) && reportType != "models" {
+		return fmt.Errorf("--last-import and --unpriced require report models")
+	}
+	if filters.Unpriced && costMode == "none" {
+		return fmt.Errorf("--unpriced requires --cost estimated")
+	}
+	if filters.PricingExplicit || (filters.Unpriced && strings.TrimSpace(filters.PricingPath) != "") {
 		if strings.TrimSpace(filters.PricingPath) == "" {
 			return fmt.Errorf("explicit --pricing path cannot be empty")
 		}
@@ -50,6 +59,22 @@ func Generate(conn *sql.DB, reportType string, filters Filters, asJSON bool) err
 		Provider: filters.Provider, Model: filters.Model,
 		Session: filters.Session, Project: filters.Project,
 		Timezone: filters.Timezone, CostMode: costMode, PricingPath: filters.PricingPath,
+	}
+
+	if filters.LastImport {
+		// 用写入时间筛选本批新增，事件本身可能发生在很久以前。
+		err := conn.QueryRow(`SELECT started_at_ms, finished_at_ms FROM import_runs
+			WHERE status IN ('completed','completed_with_warnings') AND finished_at_ms IS NOT NULL
+			ORDER BY finished_at_ms DESC, id DESC LIMIT 1`).Scan(&analyticsFilters.ImportedFromMs, &analyticsFilters.ImportedThroughMs)
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("no completed import found")
+		}
+		if err != nil {
+			return err
+		}
+		if analyticsFilters.ImportedFromMs <= 0 || analyticsFilters.ImportedThroughMs < analyticsFilters.ImportedFromMs {
+			return fmt.Errorf("invalid import time window")
+		}
 	}
 
 	switch reportType {
@@ -68,6 +93,9 @@ func Generate(conn *sql.DB, reportType string, filters Filters, asJSON bool) err
 		if err != nil {
 			return err
 		}
+		if filters.Unpriced {
+			return outputUnpricedModels(rows, asJSON)
+		}
 		return outputMetrics(rows, strings.Title(strings.TrimSuffix(reportType, "s")), costMode, asJSON)
 	case "sessions":
 		result, err := analytics.BuildSessions(conn, analyticsFilters, 1_000_000, 0)
@@ -78,6 +106,30 @@ func Generate(conn *sql.DB, reportType string, filters Filters, asJSON bool) err
 	default:
 		return fmt.Errorf("unsupported report type %q", reportType)
 	}
+}
+
+func outputUnpricedModels(rows []analytics.MetricRow, asJSON bool) error {
+	gaps := make([]analytics.MetricRow, 0)
+	for _, row := range rows {
+		if row.Pricing == nil || row.Pricing.Status != "available" {
+			return fmt.Errorf("pricing unavailable, check the pricing profile")
+		}
+		if row.Pricing.UnpricedTokens > 0 {
+			gaps = append(gaps, row)
+		}
+	}
+	sort.SliceStable(gaps, func(i, j int) bool {
+		return gaps[i].Pricing.UnpricedTokens > gaps[j].Pricing.UnpricedTokens
+	})
+	if asJSON {
+		return writeJSON(gaps)
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "Model\tUnpriced events\tUnpriced tokens")
+	for _, row := range gaps {
+		fmt.Fprintf(w, "%s\t%d\t%d\n", row.Label, row.Pricing.UnpricedEvents, row.Pricing.UnpricedTokens)
+	}
+	return w.Flush()
 }
 
 func outputMetrics(rows []analytics.MetricRow, labelHeader, costMode string, asJSON bool) error {

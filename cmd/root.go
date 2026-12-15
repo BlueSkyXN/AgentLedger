@@ -31,6 +31,9 @@ func init() {
 	rootCmd.AddCommand(statusCmd)
 	rootCmd.AddCommand(doctorCmd)
 	rootCmd.AddCommand(verifyCmd)
+	rootCmd.AddCommand(repairCodexCmd)
+	rootCmd.AddCommand(repairHistoryCmd)
+	rootCmd.AddCommand(auditCmd)
 	rootCmd.AddCommand(vacuumCmd)
 	rootCmd.AddCommand(serveCmd)
 }

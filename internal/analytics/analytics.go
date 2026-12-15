@@ -11,17 +11,19 @@ import (
 )
 
 type Filters struct {
-	Since         string
-	Until         string
-	Channel       string
-	SourceProduct string
-	Provider      string
-	Model         string
-	Session       string
-	Project       string
-	Timezone      string
-	CostMode      string
-	PricingPath   string
+	ImportedFromMs    int64
+	ImportedThroughMs int64
+	Since             string
+	Until             string
+	Channel           string
+	SourceProduct     string
+	Provider          string
+	Model             string
+	Session           string
+	Project           string
+	Timezone          string
+	CostMode          string
+	PricingPath       string
 }
 
 type PricingInfo struct {
@@ -549,6 +551,10 @@ func breakdownExpr(by string) (string, error) {
 }
 
 func addFilters(query string, args *[]any, filters Filters, timestampExpr string) string {
+	if filters.ImportedFromMs > 0 {
+		query += " AND imported_at_ms BETWEEN ? AND ?"
+		*args = append(*args, filters.ImportedFromMs, filters.ImportedThroughMs)
+	}
 	if filters.Since != "" {
 		query += ` AND ` + timestampExpr + ` >= ?`
 		*args = append(*args, dateStartMillis(filters.Since, filters.Timezone))

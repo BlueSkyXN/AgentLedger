@@ -358,77 +358,133 @@ func recentFileIsStable(filePath string, before os.FileInfo) (bool, string) {
 	return before.Size() == after.Size() && before.ModTime().Equal(after.ModTime()), ""
 }
 
+// 预览和导入必须经过完全相同的来源、模型、用量和身份规范化。
+func importEvent(adapterName string, rec *fingerprint.ParsedRecord) (*model.UsageEvent, error) {
+	if rec == nil {
+		return nil, nil
+	}
+	normalized, modelProvider, _ := adapters.NormalizeModelName(rec.Model)
+	if rec.ModelNormalized != "" {
+		normalized = rec.ModelNormalized
+	}
+	normalized = model.CanonicalModelID(normalized)
+	if strings.TrimSpace(normalized) == "" {
+		normalized = "unknown"
+	}
+	modelResolution := rec.ModelResolution
+	modelIsFallback := rec.ModelIsFallback || strings.EqualFold(strings.TrimSpace(normalized), "unknown")
+	if modelResolution == "" {
+		switch {
+		case modelIsFallback:
+			modelResolution = model.ModelResolutionUnknown
+		default:
+			modelResolution = model.ModelResolutionDirectEvent
+		}
+	}
+	channel := rec.Agent
+	if channel == "" {
+		channel = adapterName
+	}
+	provider := rec.Provider
+	if channel == model.AntigravitySource && modelIsFallback {
+		provider = "unknown"
+	} else if provider == "" || (provider == "unknown" && channel != "cursor") {
+		provider = modelProvider
+	}
+	if strings.TrimSpace(provider) == "" {
+		provider = "unknown"
+	}
+	observability := rec.ObservabilityLevel
+	if observability == "" {
+		observability = defaultObservability(channel)
+	}
+	accountingMethod := rec.TokenAccountingMethod
+	if accountingMethod == "" {
+		accountingMethod = defaultAccountingMethod(channel)
+	}
+	sourceProduct := rec.SourceProduct
+	if sourceProduct == "" {
+		sourceProduct = sourceProductForAgent(channel)
+	}
+	identityScope := normalizeIdentityScope(rec.IdentityScope)
+
+	// Identity content must be computed from the same normalized facts that
+	// are persisted. Adapters may intentionally leave a derived total unset.
+	rec.Agent = channel
+	rec.SourceProduct = sourceProduct
+	rec.Provider = provider
+	rec.ModelNormalized = normalized
+	rec.ModelResolution = modelResolution
+	rec.ModelIsFallback = modelIsFallback
+	rec.TokenAccountingMethod = accountingMethod
+	rec.ObservabilityLevel = observability
+	rec.IdentityScope = identityScope
+	if rec.TotalTokens == 0 {
+		rec.TotalTokens = totalForAccountingProfile(&model.UsageEvent{
+			InputTokens: rec.InputTokens, OutputTokens: rec.OutputTokens,
+			ReasoningTokens: rec.ReasoningTokens, CacheCreationTokens: rec.CacheCreationTokens,
+			CacheReadTokens: rec.CacheReadTokens, TokenAccountingMethod: accountingMethod,
+		})
+	}
+	sessionKey, eventID, strategy, contentSHA256, identityErr := fingerprint.ComputeIdentity(rec)
+	if identityErr != nil {
+		return nil, identityErr
+	}
+	nowMs := time.Now().UnixMilli()
+
+	event := &model.UsageEvent{
+		EventID:               eventID,
+		IdentityVersion:       model.IdentityVersion,
+		IdentityStrategy:      string(strategy),
+		IdentityScope:         identityScope,
+		ContentSHA256:         contentSHA256,
+		ParserVersion:         rec.ParserVersion,
+		EventGranularity:      rec.Granularity,
+		Channel:               channel,
+		SourceProduct:         sourceProduct,
+		Provider:              provider,
+		ModelRaw:              rec.Model,
+		ModelNormalized:       normalized,
+		ModelResolution:       modelResolution,
+		ObservabilityLevel:    observability,
+		ModelIsFallback:       modelIsFallback,
+		SourceTotalTokens:     rec.SourceTotalTokens,
+		RawInputTokens:        rec.RawInputTokens,
+		CacheCreation1hTokens: rec.CacheCreation1hTokens,
+		TokenAccountingMethod: accountingMethod,
+		AccountingProfile:     rec.AccountingProfile,
+		TimestampMs:           rec.TimestampMs,
+		SessionKey:            sessionKey,
+		SessionID:             firstNonEmpty(rec.NativeSessionID, rec.SessionID),
+		SessionPathID:         rec.SessionPathID,
+		TurnID:                rec.TurnID,
+		ProjectPath:           rec.ProjectPath,
+		MessageID:             rec.MessageID,
+		RequestID:             rec.RequestID,
+		SourceFile:            rec.SourceFile,
+		LineNumber:            rec.LineNumber,
+		RawSHA256:             rec.RawSHA256,
+		InputTokens:           rec.InputTokens,
+		OutputTokens:          rec.OutputTokens,
+		CacheCreationTokens:   rec.CacheCreationTokens,
+		CacheReadTokens:       rec.CacheReadTokens,
+		ReasoningTokens:       rec.ReasoningTokens,
+		TotalTokens:           rec.TotalTokens,
+		ImportedAtMs:          nowMs,
+		UpdatedAtMs:           nowMs,
+	}
+	return event, nil
+}
+
 func importParsedRecords(database *db.Database, adapterName string, records []*fingerprint.ParsedRecord) (int, int, int, int, []string) {
 	added := 0
 	updated := 0
 	skipped := 0
 	rejected := 0
 	var warnings []string
+	var antigravityEvents []*model.UsageEvent
 	for _, rec := range records {
-		normalized, modelProvider, _ := adapters.NormalizeModelName(rec.Model)
-		if rec.ModelNormalized != "" {
-			normalized = rec.ModelNormalized
-		}
-		normalized = model.CanonicalModelID(normalized)
-		if strings.TrimSpace(normalized) == "" {
-			normalized = "unknown"
-		}
-		modelResolution := rec.ModelResolution
-		modelIsFallback := rec.ModelIsFallback || strings.EqualFold(strings.TrimSpace(normalized), "unknown")
-		if modelResolution == "" {
-			switch {
-			case modelIsFallback:
-				modelResolution = model.ModelResolutionUnknown
-			default:
-				modelResolution = model.ModelResolutionDirectEvent
-			}
-		}
-		channel := rec.Agent
-		if channel == "" {
-			channel = adapterName
-		}
-		provider := rec.Provider
-		if channel == model.AntigravitySource && modelIsFallback {
-			provider = "unknown"
-		} else if provider == "" || (provider == "unknown" && channel != "cursor") {
-			provider = modelProvider
-		}
-		if strings.TrimSpace(provider) == "" {
-			provider = "unknown"
-		}
-		observability := rec.ObservabilityLevel
-		if observability == "" {
-			observability = defaultObservability(channel)
-		}
-		accountingMethod := rec.TokenAccountingMethod
-		if accountingMethod == "" {
-			accountingMethod = defaultAccountingMethod(channel)
-		}
-		sourceProduct := rec.SourceProduct
-		if sourceProduct == "" {
-			sourceProduct = sourceProductForAgent(channel)
-		}
-		identityScope := normalizeIdentityScope(rec.IdentityScope)
-
-		// Identity content must be computed from the same normalized facts that
-		// are persisted. Adapters may intentionally leave a derived total unset.
-		rec.Agent = channel
-		rec.SourceProduct = sourceProduct
-		rec.Provider = provider
-		rec.ModelNormalized = normalized
-		rec.ModelResolution = modelResolution
-		rec.ModelIsFallback = modelIsFallback
-		rec.TokenAccountingMethod = accountingMethod
-		rec.ObservabilityLevel = observability
-		rec.IdentityScope = identityScope
-		if rec.TotalTokens == 0 {
-			rec.TotalTokens = totalForAccountingProfile(&model.UsageEvent{
-				InputTokens: rec.InputTokens, OutputTokens: rec.OutputTokens,
-				ReasoningTokens: rec.ReasoningTokens, CacheCreationTokens: rec.CacheCreationTokens,
-				CacheReadTokens: rec.CacheReadTokens, TokenAccountingMethod: accountingMethod,
-			})
-		}
-		sessionKey, eventID, strategy, contentSHA256, identityErr := fingerprint.ComputeIdentity(rec)
+		event, identityErr := importEvent(adapterName, rec)
 		if identityErr != nil {
 			rejected++
 			warning := fmt.Sprintf("%s record rejected: %s", adapterName, fingerprint.IdentityErrorCode(identityErr))
@@ -436,57 +492,30 @@ func importParsedRecords(database *db.Database, adapterName string, records []*f
 			fmt.Fprintf(os.Stderr, "Warning: %s\n", warning)
 			continue
 		}
-		nowMs := time.Now().UnixMilli()
 
-		event := &model.UsageEvent{
-			EventID:               eventID,
-			IdentityVersion:       model.IdentityVersion,
-			IdentityStrategy:      string(strategy),
-			IdentityScope:         identityScope,
-			ContentSHA256:         contentSHA256,
-			ParserVersion:         rec.ParserVersion,
-			EventGranularity:      rec.Granularity,
-			Channel:               channel,
-			SourceProduct:         sourceProduct,
-			Provider:              provider,
-			ModelRaw:              rec.Model,
-			ModelNormalized:       normalized,
-			ModelResolution:       modelResolution,
-			ObservabilityLevel:    observability,
-			ModelIsFallback:       modelIsFallback,
-			SourceTotalTokens:     rec.SourceTotalTokens,
-			RawInputTokens:        rec.RawInputTokens,
-			CacheCreation1hTokens: rec.CacheCreation1hTokens,
-			TokenAccountingMethod: accountingMethod,
-			AccountingProfile:     rec.AccountingProfile,
-			TimestampMs:           rec.TimestampMs,
-			SessionKey:            sessionKey,
-			SessionID:             firstNonEmpty(rec.NativeSessionID, rec.SessionID),
-			SessionPathID:         rec.SessionPathID,
-			TurnID:                rec.TurnID,
-			ProjectPath:           rec.ProjectPath,
-			MessageID:             rec.MessageID,
-			RequestID:             rec.RequestID,
-			SourceFile:            rec.SourceFile,
-			LineNumber:            rec.LineNumber,
-			RawSHA256:             rec.RawSHA256,
-			InputTokens:           rec.InputTokens,
-			OutputTokens:          rec.OutputTokens,
-			CacheCreationTokens:   rec.CacheCreationTokens,
-			CacheReadTokens:       rec.CacheReadTokens,
-			ReasoningTokens:       rec.ReasoningTokens,
-			TotalTokens:           rec.TotalTokens,
-			ImportedAtMs:          nowMs,
-			UpdatedAtMs:           nowMs,
+		if adapterName == model.AntigravitySource {
+			antigravityEvents = append(antigravityEvents, event)
+			continue
 		}
-
 		var coveredIDs []string
 		for _, covered := range rec.SupersededRecords {
 			if _, id, _, _, err := fingerprint.ComputeIdentity(covered); err == nil {
 				coveredIDs = append(coveredIDs, id)
 			}
 		}
-		result, err := database.UpsertEventReplacing(event, coveredIDs)
+		var result string
+		var err error
+		if len(rec.ResponseBlocks) > 0 {
+			var blocks []*model.UsageEvent
+			for _, block := range rec.ResponseBlocks {
+				if projection, projectionErr := importEvent(adapterName, block); projectionErr == nil {
+					blocks = append(blocks, projection)
+				}
+			}
+			result, err = database.UpsertClaudeResponse(event, blocks)
+		} else {
+			result, err = database.UpsertEventReplacing(event, coveredIDs)
+		}
 		if err != nil {
 			if db.IsRejectError(err) || result == db.ReconcileRejected {
 				rejected++
@@ -509,6 +538,26 @@ func importParsedRecords(database *db.Database, adapterName string, records []*f
 			rejected++
 		default:
 			skipped++
+		}
+	}
+	if len(antigravityEvents) != 0 {
+		result, err := database.ImportAntigravity(antigravityEvents)
+		if err != nil {
+			warning := fmt.Sprintf("%s database write failed: %v", adapterName, err)
+			warnings = append(warnings, warning)
+			fmt.Fprintf(os.Stderr, "Warning: %s\n", warning)
+		} else {
+			added += result.Added
+			updated += result.Updated
+			skipped += result.Skipped
+			rejected += result.Rejected
+			for _, conflict := range result.Conflicts {
+				warning := fmt.Sprintf("%s record rejected: event rejected: %s", adapterName, conflict.Code)
+				for range conflict.Count {
+					warnings = append(warnings, warning)
+					fmt.Fprintf(os.Stderr, "Warning: %s\n", warning)
+				}
+			}
 		}
 	}
 	return added, updated, skipped, rejected, warnings

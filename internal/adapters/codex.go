@@ -21,6 +21,7 @@ const (
 )
 
 type CodexAdapter struct {
+	usageReview
 	duplicatePolicy string
 	replayPlan      *codexReplayPlan
 	replayStats     codexReplayStats
@@ -181,6 +182,9 @@ func (a *CodexAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parsed
 	sessionPathID := extractCodexSessionPathID(path)
 	modelStates := map[string]codexModelState{}
 	previousTotals := map[string]codexUsageSnapshot{}
+	windows := map[string]*codexCounterWindow{}
+	turn := ""
+
 	lastUsageRecords := map[string]*fingerprint.ParsedRecord{}
 	tierStates := make(map[string]codexTierState)
 	bufferedTiers := make(map[string]codexTierState)
@@ -203,6 +207,32 @@ func (a *CodexAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parsed
 
 		entryType := getString(obj, "type")
 		contextSessionID := extractCodexExplicitSessionID(obj)
+		excluded := replayMatcher != nil && replayMatcher.ownership.excludes(lineNum)
+		if replayMatcher != nil && replayMatcher.ownership.own == lineNum {
+			if !replayMatcher.replaySkipped && replayMatcher.ownership.foreign == 0 && !replayMatcher.ownership.missing {
+				applyCodexBufferedModels(modelStates, bufferedModels, replayMatcher)
+				for key, v := range bufferedTiers {
+					tierStates[key] = v
+				}
+			}
+			replayMatcher.phase = codexReplayDone
+			bufferedModels = nil
+			clear(bufferedTiers)
+		}
+		if excluded && (entryType != "event_msg" || getNestedString(obj, "payload", "type") != "token_count") {
+			continue
+		}
+		if entryType == "event_msg" && getNestedString(obj, "payload", "type") == "task_started" {
+			turn = getNestedString(obj, "payload", "turn_id")
+			clear(compactions.latest)
+		}
+		if entryType == "compacted" {
+			clear(windows)
+		}
+		if isCodexTaskComplete(obj) {
+			turn = ""
+			clear(compactions.latest)
+		}
 		if getNestedString(obj, "payload", "type") == "thread_settings_applied" {
 			settings := getMap(getMap(obj, "payload"), "thread_settings")
 			if value, exists := settings["service_tier"]; exists {
@@ -282,7 +312,14 @@ func (a *CodexAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parsed
 		// 累计不变 → delta=0 自动跳过冗余；累计回落（compact 重置）→ 整段计入避免丢量。
 		// ccusage_compatible 保留 ccusage 口径：累计推进时优先 last_token_usage，
 		// last 缺失时使用逐字段饱和累计差值，累计未推进时忽略该行。
+		single := usage
+		var prior codexUsageSnapshot
 		if sourceCumulative {
+			if replayMatcher != nil && replayMatcher.baseline.HasTotal && (sessionID == defaultSessionID || sessionID == replayMatcher.sessionID) {
+				previousTotals[sessionID] = replayMatcher.baseline
+				replayMatcher.baseline = codexUsageSnapshot{}
+			}
+			prior = previousTotals[sessionID]
 			if a.duplicatePolicy == CodexDuplicatePolicyCCUsageCompatible {
 				previous, hasPrevious := previousTotals[sessionID]
 				advanced := !hasPrevious || !codexUsageSnapshotEqual(previous, sourceUsage)
@@ -303,8 +340,30 @@ func (a *CodexAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parsed
 				previousTotals[sessionID] = sourceUsage
 			}
 		}
+		if excluded {
+			if !usage.isZero() {
+				if replayMatcher.ownership.missing {
+					a.replayStats.uncertainPrefix++
+				} else {
+					a.replayStats.ownershipSkipped++
+				}
+			}
+			continue
+		}
+		// 父文件缺失且界前没有可用累计值时，首条累计中可能仍含父用量。
+		// 只计来源明确给出的本次请求，后续仍用已观测到的累计值计算差值。
+		if sourceCumulative && !prior.HasTotal && replayMatcher != nil && replayMatcher.ownership.missing &&
+			replayMatcher.ownership.own > 0 && lineNum >= replayMatcher.ownership.own {
+			if !hasCodexLastTokenUsage(obj) || !single.complete() || single.Total > sourceUsage.Total {
+				a.replayStats.uncertainPrefix++
+				continue
+			}
+			usage = single
+			method = model.AccCodexLastTokenUsage
+		}
+		var response *codexCompaction
 		if sourceCumulative {
-			compactions.observeCumulative(sourceUsage, usage, sessionID)
+			response = compactions.observeCumulative(sourceUsage, usage, sessionID)
 		}
 		usage, accountingPartial := usage.reconcileToSourceTotal()
 		rawInputTokens := usage.inputPtr()
@@ -353,8 +412,6 @@ func (a *CodexAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parsed
 		observability := "full"
 		if accountingPartial {
 			observability = "partial"
-			a.replayStats.accountingPartialEvents++
-			a.replayStats.accountingPartialTokens += storedUsage.totalTokens()
 		}
 
 		serviceTier = codexTierFor(tierStates, sessionID)
@@ -429,6 +486,31 @@ func (a *CodexAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parsed
 			SourceFile:            path,
 			LineNumber:            lineNum,
 			RawSHA256:             rawHash,
+		}
+		if sourceCumulative && a.duplicatePolicy == CodexDuplicatePolicyLedger {
+			if windows[sessionID] == nil {
+				windows[sessionID] = &codexCounterWindow{}
+			}
+			if !hasCodexLastTokenUsage(obj) {
+				single = codexUsageSnapshot{}
+			}
+			responseID := ""
+			if response != nil {
+				responseID = response.record.NativeEventID
+			}
+			if !windows[sessionID].observe(a, rec, turn, firstNonEmpty(nativeEventID, responseID), sourceUsage, single, prior) {
+				continue
+			}
+		}
+		if response != nil && response.usage.complete() && rec.RawInputTokens != nil && *rec.RawInputTokens == response.usage.Input &&
+			rec.OutputTokens == response.usage.Output && rec.CacheReadTokens == response.usage.CachedInput &&
+			rec.ReasoningTokens == response.usage.Reasoning && rec.TotalTokens == response.usage.Total &&
+			(nativeEventID == "" || nativeEventID == response.record.NativeEventID) {
+			rec.ResponseID = response.record.NativeEventID
+		}
+		if rec.ObservabilityLevel == "partial" {
+			a.replayStats.accountingPartialEvents++
+			a.replayStats.accountingPartialTokens += rec.TotalTokens
 		}
 		records = append(records, rec)
 		lastUsageRecords[sessionID] = rec

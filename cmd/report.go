@@ -28,6 +28,8 @@ var (
 )
 
 func init() {
+	reportModelsCmd.Flags().Bool("last-import", false, "Only events added during the most recent completed import")
+	reportModelsCmd.Flags().Bool("unpriced", false, "Show models with unpriced tokens, including partially priced events")
 	commands := []*cobra.Command{
 		reportDailyCmd, reportWeeklyCmd, reportMonthlyCmd, reportModelsCmd,
 		reportChannelsCmd, reportSourcesCmd, reportProvidersCmd, reportProjectsCmd, reportSessionsCmd,
@@ -75,6 +77,10 @@ func runReport(reportType string) func(cmd *cobra.Command, args []string) error 
 		filters.Session, _ = cmd.Flags().GetString("session")
 		filters.Project, _ = cmd.Flags().GetString("project")
 		filters.CostMode, _ = cmd.Flags().GetString("cost")
+		if reportType == "models" {
+			filters.LastImport, _ = cmd.Flags().GetBool("last-import")
+			filters.Unpriced, _ = cmd.Flags().GetBool("unpriced")
+		}
 		asJSON, _ := cmd.Flags().GetBool("json")
 		return report.Generate(database.Conn(), reportType, filters, asJSON)
 	}

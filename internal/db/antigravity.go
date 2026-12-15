@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -140,8 +141,7 @@ func selectAntigravityMatch(tx *sql.Tx, incoming, found *model.UsageEvent) (*mod
 	return found, rows.Err()
 }
 
-// The merge preflight works with a virtual ledger, so newly accepted aliases
-// must be immediately visible to later rows in the source export.
+// 导入和合并都在当前事务内索引别名，新接受的证据对本批后续记录立即生效。
 type antigravityMergeIndex map[string]map[string]struct{}
 
 func (index antigravityMergeIndex) add(event *model.UsageEvent) {
@@ -182,6 +182,86 @@ func (index antigravityMergeIndex) match(virtual map[string]*model.UsageEvent, i
 		}
 	}
 	return found, nil
+}
+
+// ImportAntigravity 在同一事务中读取一次已有记录，避免每条新增请求都扫描全部历史。
+// 单条证据冲突仍逐条计数。数据库错误使整批回滚，不报告未提交的新增或更新。
+func (d *Database) ImportAntigravity(events []*model.UsageEvent) (MergeResult, error) {
+	tx, err := d.conn.Begin()
+	if err != nil {
+		return MergeResult{}, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query("SELECT " + eventColumns + " FROM usage_events WHERE channel='antigravity' AND source_product='antigravity'")
+	if err != nil {
+		return MergeResult{}, err
+	}
+	defer rows.Close()
+	stored := make(map[string]*model.UsageEvent)
+	index := make(antigravityMergeIndex)
+	for rows.Next() {
+		event, err := scanEvent(rows)
+		if err != nil {
+			return MergeResult{}, err
+		}
+		stored[event.EventID] = event
+		index.add(event)
+	}
+	if err := rows.Err(); err != nil {
+		return MergeResult{}, err
+	}
+
+	var result MergeResult
+	conflicts := make(map[string]int)
+	for _, event := range events {
+		incoming := normalizedEvent(event)
+		if !isAntigravityEvent(incoming) {
+			return MergeResult{}, reject("invalid_antigravity_source")
+		}
+		existing := stored[incoming.EventID]
+		err := ValidateEvent(incoming)
+		if err == nil && (existing == nil || existing.RequestID != incoming.RequestID) {
+			existing, err = index.match(stored, incoming, existing)
+		}
+		var canonical *model.UsageEvent
+		var status string
+		if err == nil {
+			canonical, status, err = reconcile(existing, incoming)
+		}
+		if err != nil {
+			var rejected *RejectError
+			if !errors.As(err, &rejected) {
+				return MergeResult{}, err
+			}
+			result.Rejected++
+			conflicts[rejected.Code]++
+			continue
+		}
+		switch status {
+		case ReconcileSkipped:
+			result.Skipped++
+			continue
+		case ReconcileInserted:
+			err = insertEvent(tx, canonical)
+			result.Added++
+		case ReconcileUpdated:
+			err = updateEvent(tx, canonical)
+			result.Updated++
+		default:
+			return MergeResult{}, errors.New("unexpected Antigravity reconcile status")
+		}
+		if err != nil {
+			return MergeResult{}, err
+		}
+		index.remove(existing)
+		stored[canonical.EventID] = canonical
+		index.add(canonical)
+	}
+	if err := tx.Commit(); err != nil {
+		return MergeResult{}, err
+	}
+	result.Conflicts = sortedConflicts(conflicts)
+	return result, nil
 }
 
 func reconcileAntigravity(existing, incoming *model.UsageEvent) (*model.UsageEvent, string, error) {

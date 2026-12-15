@@ -12,7 +12,10 @@ import (
 	"github.com/BlueSkyXN/AgentLedger/internal/model"
 )
 
-type ClaudeAdapter struct{}
+type ClaudeAdapter struct {
+	usageReview
+	collapsed, saved int64
+}
 
 type claudeUsageCandidate struct {
 	root        map[string]interface{}
@@ -51,6 +54,7 @@ func (a *ClaudeAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parse
 	defer f.Close()
 
 	var records []*fingerprint.ParsedRecord
+	chains := newClaudeResponses()
 	scanner := newJSONLLineReader(f)
 	lineNum := 0
 
@@ -67,6 +71,7 @@ func (a *ClaudeAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parse
 
 		candidate, ok := claudeUsageFromObject(obj)
 		if !ok {
+			chains.link(obj, nil)
 			continue
 		}
 
@@ -132,7 +137,11 @@ func (a *ClaudeAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parse
 
 		if rec.RequestID == "" && rec.NativeEventID != "" {
 			rec.IdentitySubkey = claudeRequestlessSubkey(rec.MessageID, rec.TimestampMs)
+			if candidate.uuid != "" {
+				rec.AccountingProfile = claudeOriginProfile(candidate.uuid, "")
+			}
 		}
+		chains.link(obj, rec)
 		records = append(records, rec)
 		iterations, _ := candidate.usage["iterations"].([]interface{})
 		for index, value := range iterations {
@@ -142,6 +151,9 @@ func (a *ClaudeAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parse
 			}
 			advisor := *rec
 			advisor.UsageSegment = "advisor:" + strconv.Itoa(index)
+			if candidate.uuid != "" || candidate.requestID != "" {
+				advisor.AccountingProfile = claudeOriginProfile(firstNonEmpty(candidate.requestID, candidate.uuid), advisor.UsageSegment)
+			}
 			advisor.Model = normalizeClaudeModel(getString(usage, "model"), getString(usage, "speed"))
 			advisor.UsageSpeed = getString(usage, "speed")
 			advisor.InputTokens = getInt64(usage, "input_tokens")
@@ -159,7 +171,7 @@ func (a *ClaudeAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parse
 		}
 	}
 
-	return records, oversizedLineWarnings(scanner.SkippedLines()), scanner.Err()
+	return chains.collapse(records, a), oversizedLineWarnings(scanner.SkippedLines()), scanner.Err()
 }
 
 type claudeRecordKey struct {
@@ -238,6 +250,10 @@ func claudeTuple(parts ...string) string {
 	return string(encoded)
 }
 
+func claudeOriginProfile(origin, segment string) string {
+	return "claude_usage_v1;origin=" + sha256Hex([]byte(claudeTuple(origin, segment)))
+}
+
 func claudeRequestlessSubkey(messageID string, timestamp int64) string {
 	// Some gateways reuse message IDs; the source timestamp distinguishes their responses.
 	return claudeTuple("requestless", messageID, strconv.FormatInt(timestamp, 10))
@@ -285,6 +301,7 @@ func claudeUsageFromObject(obj map[string]interface{}) (claudeUsageCandidate, bo
 		timestamp:   wrapper["timestamp"],
 		sessionID:   firstNonEmpty(getString(wrapper, "sessionId"), getString(obj, "sessionId")),
 		requestID:   getString(wrapper, "requestId"),
+		uuid:        getString(wrapper, "uuid"),
 		messageID:   getString(msg, "id"),
 		model:       getString(msg, "model"),
 		costUSD:     optionalFloat64(wrapper, "costUSD"),
@@ -304,6 +321,35 @@ func claudeUsageTotal(usage map[string]interface{}) int64 {
 // the source carries no TTL split, so pricing falls back to the profile
 // assumption instead of treating unknown writes as 5-minute writes.
 func claudeCacheCreation1hTokens(usage map[string]interface{}) *int64 {
+	// 多个 message iteration 可以补齐顶层只记录第一块的 TTL。独立 advisor 不参与主调用。
+	if iterations, ok := usage["iterations"].([]interface{}); ok {
+		var oneHour, total int64
+		complete, found := true, false
+		for _, raw := range iterations {
+			item, _ := raw.(map[string]interface{})
+			if getString(item, "type") != "message" {
+				continue
+			}
+			found = true
+			split := getMap(item, "cache_creation")
+			hour, h := int64Field(split, "ephemeral_1h_input_tokens")
+			short, s := int64Field(split, "ephemeral_5m_input_tokens")
+			limit := getInt64(usage, "cache_creation_input_tokens")
+			if (!h && !s) || hour < 0 || short < 0 || hour > limit-total || short > limit-total-hour {
+				complete = false
+				break
+			}
+			if subtotal, present := int64Field(item, "cache_creation_input_tokens"); present && subtotal != hour+short {
+				complete = false
+				break
+			}
+			total += hour + short
+			oneHour += hour
+		}
+		if complete && found && total == getInt64(usage, "cache_creation_input_tokens") {
+			return &oneHour
+		}
+	}
 	split := getMap(usage, "cache_creation")
 	if split == nil {
 		return nil

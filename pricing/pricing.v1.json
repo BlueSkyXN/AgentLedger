@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "id": "agentledger-pricing-2026-11-24-r2",
+  "id": "agentledger-pricing-2026-12-15-r3",
   "currency": "USD",
   "unit": "usd_per_1m_tokens",
-  "checked_at": "2026-11-24",
+  "checked_at": "2026-12-15",
   "defaults": {
     "unknown_model_policy": "zero",
     "reasoning_policy": "included_in_output",
@@ -128,6 +128,153 @@
       "notes": "OpenAI-internal Codex auto-review pseudo-model with no public rate card; tracked at zero by local policy rather than counted as missing pricing.",
       "model_id": "codex-auto-review",
       "as_of": "2026-10-09"
+    },
+    {
+      "id": "gpt-6.3-astra-fast-long",
+      "model_patterns": [
+        "gpt-6.3-astra"
+      ],
+      "priority": 400,
+      "basis": "user_provided_list_price",
+      "condition": {
+        "min_input_side_tokens": 272001,
+        "service_tier": [
+          "fast",
+          "priority"
+        ]
+      },
+      "rates": {
+        "input": 32.0,
+        "cached_input": 1.6,
+        "cache_write": 40.0,
+        "output": 120.0
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "User-confirmed parity with GPT-6.2 Astra. Fast rate for the selected context length. Cache writes use the 30-minute rate.",
+      "model_id": "gpt-6.3-astra",
+      "as_of": "2026-12-15"
+    },
+    {
+      "id": "gpt-6.3-astra-fast",
+      "model_patterns": [
+        "gpt-6.3-astra"
+      ],
+      "priority": 300,
+      "basis": "user_provided_list_price",
+      "condition": {
+        "service_tier": [
+          "fast",
+          "priority"
+        ]
+      },
+      "rates": {
+        "input": 16.0,
+        "cached_input": 0.8,
+        "cache_write": 20.0,
+        "output": 80.0
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "User-confirmed parity with GPT-6.2 Astra. Fast rate for the selected context length. Cache writes use the 30-minute rate.",
+      "model_id": "gpt-6.3-astra",
+      "as_of": "2026-12-15"
+    },
+    {
+      "id": "gpt-6.3-astra-batch-long",
+      "model_patterns": [
+        "gpt-6.3-astra"
+      ],
+      "priority": 400,
+      "basis": "user_provided_list_price",
+      "condition": {
+        "min_input_side_tokens": 272001,
+        "service_tier": [
+          "batch"
+        ]
+      },
+      "rates": {
+        "input": 8.0,
+        "cached_input": 0.4,
+        "cache_write": 10.0,
+        "output": 30.0
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "User-confirmed parity with GPT-6.2 Astra. Batch rate for the selected context length. Cache writes use the 30-minute rate.",
+      "model_id": "gpt-6.3-astra",
+      "as_of": "2026-12-15"
+    },
+    {
+      "id": "gpt-6.3-astra-batch",
+      "model_patterns": [
+        "gpt-6.3-astra"
+      ],
+      "priority": 300,
+      "basis": "user_provided_list_price",
+      "condition": {
+        "service_tier": [
+          "batch"
+        ]
+      },
+      "rates": {
+        "input": 4.0,
+        "cached_input": 0.2,
+        "cache_write": 5.0,
+        "output": 20.0
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "User-confirmed parity with GPT-6.2 Astra. Batch rate for the selected context length. Cache writes use the 30-minute rate.",
+      "model_id": "gpt-6.3-astra",
+      "as_of": "2026-12-15"
+    },
+    {
+      "id": "gpt-6.3-astra-long",
+      "model_patterns": [
+        "gpt-6.3-astra"
+      ],
+      "priority": 100,
+      "basis": "user_provided_list_price",
+      "condition": {
+        "min_input_side_tokens": 272001
+      },
+      "rates": {
+        "input": 16.0,
+        "cached_input": 0.8,
+        "cache_write": 20.0,
+        "output": 60.0
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "User-confirmed parity with GPT-6.2 Astra. Above 272000 input-side tokens, long-context rates apply to the whole request. Cache writes use the 30-minute rate.",
+      "model_id": "gpt-6.3-astra",
+      "as_of": "2026-12-15"
+    },
+    {
+      "id": "gpt-6.3-astra",
+      "model_patterns": [
+        "gpt-6.3-astra"
+      ],
+      "priority": 30,
+      "basis": "user_provided_list_price",
+      "rates": {
+        "input": 8.0,
+        "cached_input": 0.4,
+        "cache_write": 10.0,
+        "output": 40.0
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "User-confirmed parity with GPT-6.2 Astra. Standard rate through 272000 input-side tokens. Cache writes use the 30-minute rate.",
+      "model_id": "gpt-6.3-astra",
+      "as_of": "2026-12-15"
     },
     {
       "id": "gpt-6.2-astra-fast-long",
@@ -448,6 +595,59 @@
       "as_of": "2026-11-24"
     },
     {
+      "id": "gpt-6-astra-ultrafast-long",
+      "model_patterns": [
+        "gpt-6-astra"
+      ],
+      "priority": 160,
+      "basis": "api_equivalent",
+      "condition": {
+        "min_input_side_tokens": 272001,
+        "service_tier": [
+          "ultrafast"
+        ]
+      },
+      "rates": {
+        "input": 120.0,
+        "cached_input": 12.0,
+        "cache_write": 150.0,
+        "output": 450.0
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "Estimated with the ccusage Ultrafast override of 6x the corresponding standard rates. Applies only to an explicitly recorded tier.",
+      "model_id": "gpt-6-astra",
+      "source_url": "https://github.com/ccusage/ccusage/blob/61271ec678b31137d112d03581962e820a2017fb/rust/crates/ccusage-core/src/ultrafast-multiplier-overrides.json",
+      "as_of": "2026-12-15"
+    },
+    {
+      "id": "gpt-6-astra-ultrafast",
+      "model_patterns": [
+        "gpt-6-astra"
+      ],
+      "priority": 150,
+      "basis": "api_equivalent",
+      "condition": {
+        "service_tier": [
+          "ultrafast"
+        ]
+      },
+      "rates": {
+        "input": 60.0,
+        "cached_input": 6.0,
+        "cache_write": 75.0,
+        "output": 300.0
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "Estimated with the ccusage Ultrafast override of 6x the corresponding standard rates. Applies only to an explicitly recorded tier.",
+      "model_id": "gpt-6-astra",
+      "source_url": "https://github.com/ccusage/ccusage/blob/61271ec678b31137d112d03581962e820a2017fb/rust/crates/ccusage-core/src/ultrafast-multiplier-overrides.json",
+      "as_of": "2026-12-15"
+    },
+    {
       "id": "gpt-6-astra-fast-long",
       "model_patterns": [
         "gpt-6-astra"
@@ -550,6 +750,59 @@
       "source_url": "https://developers.openai.com/api/docs/pricing",
       "pricing_notes_url": "https://developers.openai.com/api/docs/models/gpt-6-astra",
       "as_of": "2026-09-07"
+    },
+    {
+      "id": "gpt-6.1-sol-ultrafast-long",
+      "model_patterns": [
+        "gpt-6.1-sol"
+      ],
+      "priority": 160,
+      "basis": "api_equivalent",
+      "condition": {
+        "min_input_side_tokens": 272001,
+        "service_tier": [
+          "ultrafast"
+        ]
+      },
+      "rates": {
+        "input": 24.0,
+        "cached_input": 1.2,
+        "cache_write": 30.0,
+        "output": 90.0
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "Estimated with the ccusage Ultrafast override of 6x the corresponding standard rates. Applies only to an explicitly recorded tier.",
+      "model_id": "gpt-6.1-sol",
+      "source_url": "https://github.com/ccusage/ccusage/blob/61271ec678b31137d112d03581962e820a2017fb/rust/crates/ccusage-core/src/ultrafast-multiplier-overrides.json",
+      "as_of": "2026-12-15"
+    },
+    {
+      "id": "gpt-6.1-sol-ultrafast",
+      "model_patterns": [
+        "gpt-6.1-sol"
+      ],
+      "priority": 150,
+      "basis": "api_equivalent",
+      "condition": {
+        "service_tier": [
+          "ultrafast"
+        ]
+      },
+      "rates": {
+        "input": 12.0,
+        "cached_input": 0.6,
+        "cache_write": 15.0,
+        "output": 60.0
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "Estimated with the ccusage Ultrafast override of 6x the corresponding standard rates. Applies only to an explicitly recorded tier.",
+      "model_id": "gpt-6.1-sol",
+      "source_url": "https://github.com/ccusage/ccusage/blob/61271ec678b31137d112d03581962e820a2017fb/rust/crates/ccusage-core/src/ultrafast-multiplier-overrides.json",
+      "as_of": "2026-12-15"
     },
     {
       "id": "gpt-6.1-sol-fast-long",
@@ -1989,6 +2242,27 @@
       "as_of": "2026-07-22"
     },
     {
+      "id": "glm-5.4",
+      "model_patterns": [
+        "glm-5.4",
+        "glm-5.4-1m"
+      ],
+      "priority": 30,
+      "basis": "user_provided_list_price",
+      "rates": {
+        "input": 1.4,
+        "cached_input": 0.26,
+        "output": 4.4
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "User-confirmed parity with the existing GLM-5.3 USD rates. The BigModel CNY price list shows identical input, cache hit and output rates for both models.",
+      "model_id": "glm-5.4",
+      "source_url": "https://docs.bigmodel.cn/cn/guide/start/pricing",
+      "as_of": "2026-12-15"
+    },
+    {
       "id": "glm-5.3",
       "model_patterns": [
         "glm-5.3",
@@ -2057,6 +2331,7 @@
       "model_patterns": [
         "deepseek-v4-pro",
         "deepseek-v4-pro-ga-260813",
+        "tx-deepseek-v4-pro",
         "zj-deepseek-v4-pro",
         "zj-deepseek-v4-pro-*"
       ],
@@ -2121,7 +2396,8 @@
         "deepseek-flash",
         "deepseek-flash-*",
         "deepseek-v4.1-flash",
-        "deepseek-v4.1-flash-*"
+        "deepseek-v4.1-flash-*",
+        "tx-deepseek-v4-1-flash"
       ],
       "priority": 30,
       "basis": "official_model_list_price",
@@ -2585,28 +2861,6 @@
       ],
       "priority": 10,
       "basis": "official_model_list_price",
-      "effective_to": "2026-11-30",
-      "rates": {
-        "input": 2.0,
-        "cached_input": 0.1,
-        "output": 10.0
-      },
-      "reasoning_policy": "included_in_output",
-      "cache_write_assumption": "treat_as_input",
-      "confidence": "partial",
-      "notes": "Introductory standard rate through 2026-11-30; the official page doubles it from 2026-12-01 (input 4, cached 0.20, output 20), which is a separate rule. Flat across context length. Implicit caching only, no cache-write fee. Priority and batch tiers are not modeled.",
-      "model_id": "gemini-4-argon",
-      "source_url": "https://aistudio.google.com/docs/pricing",
-      "as_of": "2026-11-12"
-    },
-    {
-      "id": "gemini-4-argon-2026-12",
-      "model_patterns": [
-        "gemini-4-argon",
-        "gemini-4-argon-*"
-      ],
-      "priority": 10,
-      "basis": "official_model_list_price",
       "rates": {
         "input": 4.0,
         "cached_input": 0.2,
@@ -2615,11 +2869,10 @@
       "reasoning_policy": "included_in_output",
       "cache_write_assumption": "treat_as_input",
       "confidence": "partial",
-      "notes": "Standard rate from 2026-12-01, double the introductory rate. Flat across context length. Implicit caching only, no cache-write fee.",
+      "notes": "Standard rate applied uniformly, including events before 2026-12-01. Flat across context length. Implicit caching only, no cache-write fee. Priority and batch tiers are not modeled.",
       "model_id": "gemini-4-argon",
       "source_url": "https://aistudio.google.com/docs/pricing",
-      "as_of": "2026-11-12",
-      "effective_from": "2026-12-01"
+      "as_of": "2026-11-25"
     },
     {
       "id": "gemini-4-carbon",
@@ -2629,28 +2882,6 @@
       ],
       "priority": 10,
       "basis": "official_model_list_price",
-      "effective_to": "2026-11-30",
-      "rates": {
-        "input": 2.0,
-        "cached_input": 0.1,
-        "output": 10.0
-      },
-      "reasoning_policy": "included_in_output",
-      "cache_write_assumption": "treat_as_input",
-      "confidence": "partial",
-      "notes": "Introductory standard rate through 2026-11-30; the official page doubles it from 2026-12-01 (input 4, cached 0.20, output 20), which is a separate rule. Flat across context length. Implicit caching only, no cache-write fee. Priority and batch tiers are not modeled.",
-      "model_id": "gemini-4-carbon",
-      "source_url": "https://aistudio.google.com/docs/pricing",
-      "as_of": "2026-11-12"
-    },
-    {
-      "id": "gemini-4-carbon-2026-12",
-      "model_patterns": [
-        "gemini-4-carbon",
-        "gemini-4-carbon-*"
-      ],
-      "priority": 10,
-      "basis": "official_model_list_price",
       "rates": {
         "input": 4.0,
         "cached_input": 0.2,
@@ -2659,11 +2890,10 @@
       "reasoning_policy": "included_in_output",
       "cache_write_assumption": "treat_as_input",
       "confidence": "partial",
-      "notes": "Standard rate from 2026-12-01, double the introductory rate. Flat across context length. Implicit caching only, no cache-write fee.",
+      "notes": "Standard rate applied uniformly, including events before 2026-12-01. Flat across context length. Implicit caching only, no cache-write fee. Priority and batch tiers are not modeled.",
       "model_id": "gemini-4-carbon",
       "source_url": "https://aistudio.google.com/docs/pricing",
-      "as_of": "2026-11-12",
-      "effective_from": "2026-12-01"
+      "as_of": "2026-11-25"
     },
     {
       "id": "gemini-4-neon",
@@ -2706,6 +2936,26 @@
       "model_id": "gemini-4-hydrogen",
       "source_url": "https://aistudio.google.com/docs/pricing",
       "as_of": "2026-11-12"
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "model_patterns": [
+        "gemini-3.5-flash-lite"
+      ],
+      "priority": 30,
+      "basis": "official_model_list_price",
+      "rates": {
+        "input": 0.3,
+        "cached_input": 0.03,
+        "output": 2.5
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "partial",
+      "notes": "Standard tier. Output includes thinking. Cache storage time and grounding charges are unavailable.",
+      "model_id": "gemini-3.5-flash-lite",
+      "source_url": "https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite",
+      "as_of": "2026-12-15"
     },
     {
       "id": "gemini-2.5-pro",
