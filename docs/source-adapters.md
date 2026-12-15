@@ -14,6 +14,8 @@
 - `raw_sha256` 是原始记录诊断 hash，不等于结构化 `content_sha256`。
 - JSONL 来源（Claude、Codex、Gemini、Copilot、Cursor、WorkBuddy）逐行读取，单行上限 64 MiB。超过上限的行只跳过该行（不缓存整行内容）；行号照常计数，因此依赖行号的 identity 不变；同一文件其余记录照常导入，并输出 `skipped N oversized line(s)` parse warning。此前超长行会让整个文件解析失败。
 
+对于使用原生会话及事件 ID 的记录，在已配置的来源中移动同一份日志后，导入和合并会验证原生身份和原始记录哈希。依赖路径定位的记录仍按各自的来源规则处理。扫描范围限于各适配器支持的目录和文件格式。
+
 ## Claude Code
 
 ```text
@@ -27,6 +29,8 @@ event_granularity = request
 Session 优先原生 session ID，回退到 Claude source-root-relative project/session path。事件优先 message ID，再用 request ID；message 内多 segment 通过 subkey 分开。optional/null 字段用结构化 JSON 类型判断，不把字符串匹配当 schema。
 
 Token 使用 `claude_usage_sum`，包括 input、output、cache creation、cache read。来源 cost 不落库。缺 request ID 时按 Session、message ID 与来源 timestamp 去重，并把 timestamp 写入 identity subkey；同一时刻重复写入时，保留分项更完整的一条；sidechain 重放只在对应 Session 内匹配。旧 `claude-v1` 无 request ID 记录按原始 timestamp 升级 identity，避免再次导入产生重复；已被旧逻辑丢掉的调用需要从保留的源日志补回。
+
+跨会话历史副本需要相同的消息 ID、请求或 UUID 证据、时间、模型和完整用量。缺少请求 ID 时，解析器使用原生消息 UUID 与分段位置的摘要，缺失 UUID 时保留原有会话边界。旧账本行只有在原始记录完全一致时才补充摘要。
 
 `usage.iterations` 中的 `advisor_message` 按自己的模型和 token 分项形成独立事件，使用 iteration 位置作为稳定子标识；普通 `message` iteration 不再次累计。嵌套 AgentProgress 包装同样支持，顾问缓存 TTL 分项独立读取。
 
@@ -47,6 +51,10 @@ Session 优先原生 session ID，回退到 `sessions`/`archived_sessions` root-
 `ledger` 对累计 `total_token_usage` 做 per-session reset-aware delta；`ccusage_compatible` 优先 `last_token_usage`，缺失时用累计 delta。source total 是权威 `total_tokens`；缓存 input 从 raw input 分离，reasoning 可能包含在 output 中。当累计 counter 局部回退导致已知分项不能完整解释 source total 时，保留 source total、把分项限制在 total 内并标记 `observability_level=partial`，不会把分项缺口伪造成某个 token bucket。该情况按 `codex_accounting_partial` diagnostic 汇总。replay matcher 继续 fail-closed。
 
 默认发现 `sessions` 与同级 `archived_sessions`；同一 Codex home 下相同相对路径优先活动副本，不跨不同 home 按路径去重。Codex `local_thread_store_compression` 冷压缩产生的 `<name>.jsonl.zst` 同样被发现和流式解压（zstd，多帧兼容），session 兜底身份剥掉完整 `.jsonl.zst` 后缀，压缩前后同一 session 身份不变；同基名 `.jsonl` 与 `.jsonl.zst` 共存时按未压缩副本去重，损坏的压缩流按普通 parse error 隔离。
+
+有 `session_meta.payload.history_base` 时，按 `thread_id` 在已发现的文件里定位父线程或上一日志段。用解压后的 `end_byte_offset` 和 `end_ordinal_exclusive` 同时校验分叉位置，从边界内最近的累计用量开始计算差值。中间段没有用量时继续沿引用回查。引用缺失、循环、边界不一致或准备后文件发生变化时，隔离受影响的文件。
+
+对没有历史引用的子会话，仍比较父会话在分叉前的用量序列。若同一父线程分为主文件和多个独立命名的段，只有子会话首条累计值与本次用量一致、时间有效且用量与各父段均不匹配时，才按独立起始计量。`codex_replay_exact` 和 `codex_replay_rewritten` 统计因重放被跳过的用量，后者依据开头密集写入的时间间隔识别。
 
 独立压缩调用通过 `token_usage_record.payload.response_id` 与 `compacted.payload.compaction_response_id` 配对，支持两种记录顺序；仅补计尚未被相邻普通累计观测覆盖的用量。不配对的请求记录不额外计入，配对 response ID 采用全局 request identity，复制到子会话不会重复统计。压缩记录不推进普通累计基线，也不覆盖当前主请求模型。
 
@@ -139,6 +147,8 @@ Session 使用 `session_id`（join `session` 取 `path`，缺失回退 `director
 
 Token 按 `zcode_model_usage_v1` 归一化：来源 `input_tokens` 包含 cache read 与 cache creation，拆成非缓存 input、cache read、cache creation；`output_tokens` 包含 reasoning；total 优先 `provider_total_tokens`，缺失回退 `computed_total_tokens`，两者不一致或与分项不守恒的行拒绝。全零 usage 行跳过；error/cancelled 但有真实 token 的调用导入。
 
+如果推理用量超过输出，只有 `provider_total_tokens`、`computed_total_tokens` 和输入加输出三者一致，且缓存拆分有效时才保留请求。此时保留完整输出，推理拆分未知（`reasoning_tokens=0`、`observability_level=partial`），计入 `zcode_reasoning_split_unknown`。缺少供应商总量的异常拆分仍跳过。
+
 `model-io-*.jsonl`、`turn_usage`、`raw_usage_json`、`provider_metadata_json`、message 正文与 error 文本不读取也不落库；`provider_id` 列是路由 plan/account 而非模型厂商，事件 provider 由模型家族推导（glm→zai 等）。
 
 ## Antigravity (AGY)
@@ -153,6 +163,8 @@ event_granularity = request
 默认发现 `~/.gemini/antigravity`、`~/.gemini/antigravity-cli`、`~/.gemini/antigravity-ide`、`~/.gemini/antigravity-backup`、`~/.gemini/antigravity-acp` 与 `~/.config/antigravity` 下的 `conversations/`。可配置父目录、conversation 目录或数据库文件，支持相对路径。每个库在同一个只读 SQLite 事务中读取 `gen_metadata.data`、`steps.metadata` 和 `trajectory_metadata_blob`。
 
 AGY 可能把同一笔用量写入 generation 和 step。adapter 在同轮导入中收齐各库观测，再按带类型的 response、provider-assigned、message ID 归并镜像。仅一侧有 ID 时，需要来源行关联和一致的用量才能归并。主尝试镜像从 retry 列表中去除，独立无 ID 的 retry 使用来源表、行和尝试位置作为会话内身份。入账时，同一请求新增的身份标识会关联到已有事件。检测到多个可匹配的历史事件时报告冲突。
+
+导入时在同一事务中为已有 Antigravity 事件建立内存别名索引，每次新增或更新后同步索引。单条证据冲突只拒绝该条。数据库写入失败会回滚本批 Antigravity 写入。
 
 时间优先使用 generation 的请求时间，其次使用关联 step，最后用 trajectory 时间兜底。缺少有效时间的用量计入 `antigravity_skipped_missing_timestamp`。后续取得更高优先级的时间时可以修正事件日期。同一优先级的明确时间冲突由账本拒绝。
 

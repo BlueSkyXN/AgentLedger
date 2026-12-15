@@ -52,10 +52,16 @@ type codexSessionMetadata struct {
 	sessionID  string
 	parentID   string
 	forkedAtMs int64
+	ordinal    int64
+	base       *codexHistoryBase
 	identity   codexFileIdentity
 }
 
 type codexChildReplayPlan struct {
+	sessionID      string
+	baselineTime   int64
+	baseline       codexUsageSnapshot
+	dependencies   []codexSessionMetadata
 	parentPath     string
 	parentPrefix   []codexReplayUsage
 	burstStartMs   int64
@@ -69,6 +75,8 @@ type codexReplayPlan struct {
 }
 
 type codexReplayMatcher struct {
+	sessionID            string
+	baseline             codexUsageSnapshot
 	phase                codexReplayPhase
 	parentPrefix         []codexReplayUsage
 	prefixIndex          int
@@ -153,8 +161,28 @@ func buildCodexReplayPlan(paths []string) (*codexReplayPlan, codexReplayStats, e
 		}
 	}
 
+	segments := codexHistoryIndex{}
+	for _, m := range metadata {
+		if m.sessionID != "" {
+			segments[m.segmentID()] = append(segments[m.segmentID()], m)
+		}
+	}
 	parentUsage := map[string][]codexReplayUsage{}
 	for _, child := range metadata {
+		if child.base != nil {
+			plan := codexChildReplayPlan{childIdentity: child.identity, sessionID: child.sessionID}
+			if child.parentID != "" {
+				stats.forkFiles++
+			}
+			if err := segments.resolve(child, &plan); err != nil {
+				plan.quarantine = err.Error()
+				stats.unresolved++
+			} else if child.parentID != "" {
+				stats.parentResolved++
+			}
+			replayPlan.byChild[child.path] = plan
+			continue
+		}
 		if child.parentID == "" {
 			continue
 		}
@@ -201,6 +229,11 @@ func buildCodexReplayPlan(paths []string) (*codexReplayPlan, codexReplayStats, e
 					}
 				}
 			}
+		}
+		if status == "ambiguous" && exactReplayUnavailable == "" && len(parents) > 1 && codexSplitParentOwnStart(child, parents, parentUsage) {
+			status = "resolved"
+			childPlan.dependencies = parents
+			parentPrefix = nil
 		}
 		switch status {
 		case "resolved":
@@ -294,6 +327,15 @@ func (a *CodexAdapter) replayMatcherFor(path string) (*codexReplayMatcher, error
 			a.replayStats.fileChanged++
 			return nil, &codexReplayQuarantineError{reason: "parent file changed after replay preparation"}
 		}
+	}
+	for _, dep := range plan.dependencies {
+		if current, err := codexIdentity(dep.path); err != nil || current != dep.identity {
+			a.replayStats.fileChanged++
+			return nil, &codexReplayQuarantineError{reason: "history file changed after replay preparation"}
+		}
+	}
+	if len(plan.dependencies) > 0 {
+		return &codexReplayMatcher{phase: codexReplayDone, baseline: plan.baseline, sessionID: plan.sessionID}, nil
 	}
 	return &codexReplayMatcher{
 		phase:        codexReplayMatchingParent,
@@ -458,6 +500,11 @@ func readCodexSessionMetadata(path string) (codexSessionMetadata, error) {
 		getNestedString(payload, "source", "subagent", "thread_spawn", "parent_thread_id"),
 	)
 	item.forkedAtMs = extractCodexTimestamp(obj)
+	item.ordinal = getInt64(obj, "ordinal")
+	if payload["history_base"] != nil {
+		b := getMap(payload, "history_base")
+		item.base = &codexHistoryBase{id: getString(b, "thread_id"), end: getInt64(b, "end_ordinal_exclusive"), offset: getInt64(b, "end_byte_offset")}
+	}
 	return item, nil
 }
 

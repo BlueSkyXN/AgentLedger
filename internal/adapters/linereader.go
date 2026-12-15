@@ -29,6 +29,7 @@ type jsonlLineReader struct {
 	line      []byte
 	oversized bool
 	skipped   int
+	offset    int64
 	err       error
 	done      bool
 }
@@ -53,6 +54,7 @@ func (l *jsonlLineReader) Scan() bool {
 		chunk, err := l.reader.ReadSlice('\n')
 		if len(chunk) > 0 {
 			sawData = true
+			l.offset += int64(len(chunk))
 			if !l.oversized {
 				contentLen := len(l.line) + len(chunk)
 				if err == nil { // chunk ends with the newline, which is not content

@@ -468,3 +468,96 @@ func TestMergeSemanticDedupeDoesNotBypassIdentityConflict(t *testing.T) {
 		t.Fatalf("import identity conflict bypassed: status=%s err=%v", status, err)
 	}
 }
+
+func TestCodexTierEnrichmentAcrossRewrittenIDs(t *testing.T) {
+	for _, mode := range []string{"import", "merge"} {
+		for _, order := range []string{"older-first", "newer-first"} {
+			t.Run(mode+"/"+order, func(t *testing.T) {
+				d := openTestDatabase(t)
+				defer d.Close()
+				old, current := archivePair(t, archiveTestStem)
+				old.ParserVersion, old.IdentityStrategy, old.TurnID = "codex-v1", "session_turn", "same-turn"
+				current.ParserVersion, current.AccountingProfile, current.TurnID = "codex-v2", "ledger;service_tier=priority", "same-turn"
+				current.ContentSHA256 = mustContentSHA256(t, current)
+				first, second := old, current
+				wantUpdated := 1
+				if order == "newer-first" {
+					first, second = second, first
+					wantUpdated = 0
+				}
+				if _, err := d.UpsertEvent(first); err != nil {
+					t.Fatal(err)
+				}
+				if mode == "merge" {
+					result, err := d.MergeFrom(semanticSource(t, second))
+					if err != nil || result.Updated != wantUpdated || result.Skipped != 1-wantUpdated || result.Added != 0 {
+						t.Fatalf("merge=%+v err=%v", result, err)
+					}
+				} else {
+					status, err := d.UpsertEvent(second)
+					if err != nil || (wantUpdated == 1 && status != ReconcileUpdated) || (wantUpdated == 0 && status != ReconcileSkipped) {
+						t.Fatalf("import=%s err=%v", status, err)
+					}
+				}
+				for _, event := range []*model.UsageEvent{old, current} {
+					if status, err := d.UpsertEvent(event); err != nil || status != ReconcileSkipped {
+						t.Fatalf("repeat=%s err=%v", status, err)
+					}
+				}
+				stored, err := selectEvent(d.Conn(), first.EventID)
+				if err != nil || stored.AccountingProfile != current.AccountingProfile || stored.ContentSHA256 != current.ContentSHA256 || stored.LineNumber != first.LineNumber || stored.RawSHA256 != first.RawSHA256 {
+					t.Fatalf("stored=%+v err=%v", stored, err)
+				}
+				var n, total int
+				if err := d.Conn().QueryRow("SELECT count(*),sum(total_tokens) FROM usage_events").Scan(&n, &total); err != nil || n != 1 || total != 120 {
+					t.Fatalf("n=%d total=%d err=%v", n, total, err)
+				}
+			})
+		}
+	}
+}
+
+func TestCodexTierMatchingRequiresUnambiguousEvidence(t *testing.T) {
+	d := openTestDatabase(t)
+	defer d.Close()
+	old, current := archivePair(t, archiveTestStem)
+	old.ParserVersion = "codex-v1"
+	current.ParserVersion = "codex-v2"
+	for _, tier := range []string{"default", "priority"} {
+		current.EventID = hashTestValue(tier)
+		current.AccountingProfile = "ledger;service_tier=" + tier
+		current.ContentSHA256 = mustContentSHA256(t, current)
+		if status, err := d.UpsertEvent(current); err != nil || status != ReconcileInserted {
+			t.Fatalf("known %s: %s, %v", tier, status, err)
+		}
+	}
+	if status, err := d.UpsertEvent(old); !IsRejectError(err) || status != ReconcileRejected {
+		t.Fatalf("ambiguous import: %s, %v", status, err)
+	}
+	if result, err := d.MergeFrom(semanticSource(t, old)); err == nil || result.Rejected != 1 || result.Conflicts[0].Code != "codex_tier_ambiguous" {
+		t.Fatalf("ambiguous merge=%+v err=%v", result, err)
+	}
+	old.SourceTotalTokens = int64Value(1300)
+	old.ContentSHA256 = mustContentSHA256(t, old)
+	if status, err := d.UpsertEvent(old); err != nil || status != ReconcileInserted {
+		t.Fatalf("distinct cumulative usage: %s, %v", status, err)
+	}
+}
+
+func TestCodexTierMergeIndexesNewEvidenceWithinBatch(t *testing.T) {
+	d := openTestDatabase(t)
+	defer d.Close()
+	old, known := archivePair(t, archiveTestStem)
+	old.ParserVersion, old.EventID = "codex-v1", strings.Repeat("1", 64)
+	known.ParserVersion, known.EventID, known.AccountingProfile = "codex-v2", strings.Repeat("2", 64), "ledger;service_tier=default"
+	known.ContentSHA256 = mustContentSHA256(t, known)
+	repeat := *known
+	repeat.EventID = strings.Repeat("3", 64)
+	source := semanticSource(t, old, known, &repeat)
+	if result, err := d.MergeFrom(source); err != nil || result.Added != 1 || result.Updated != 1 || result.Skipped != 1 {
+		t.Fatalf("merge=%+v err=%v", result, err)
+	}
+	if result, err := d.MergeFrom(source); err != nil || result.Added != 0 || result.Updated != 0 || result.Skipped != 3 {
+		t.Fatalf("repeated merge=%+v err=%v", result, err)
+	}
+}

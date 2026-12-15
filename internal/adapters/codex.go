@@ -181,6 +181,7 @@ func (a *CodexAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parsed
 	sessionPathID := extractCodexSessionPathID(path)
 	modelStates := map[string]codexModelState{}
 	previousTotals := map[string]codexUsageSnapshot{}
+
 	lastUsageRecords := map[string]*fingerprint.ParsedRecord{}
 	tierStates := make(map[string]codexTierState)
 	bufferedTiers := make(map[string]codexTierState)
@@ -283,6 +284,10 @@ func (a *CodexAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parsed
 		// ccusage_compatible 保留 ccusage 口径：累计推进时优先 last_token_usage，
 		// last 缺失时使用逐字段饱和累计差值，累计未推进时忽略该行。
 		if sourceCumulative {
+			if replayMatcher != nil && replayMatcher.baseline.HasTotal && (sessionID == defaultSessionID || sessionID == replayMatcher.sessionID) {
+				previousTotals[sessionID] = replayMatcher.baseline
+				replayMatcher.baseline = codexUsageSnapshot{}
+			}
 			if a.duplicatePolicy == CodexDuplicatePolicyCCUsageCompatible {
 				previous, hasPrevious := previousTotals[sessionID]
 				advanced := !hasPrevious || !codexUsageSnapshotEqual(previous, sourceUsage)

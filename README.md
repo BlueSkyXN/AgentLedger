@@ -32,6 +32,7 @@ go build -o bin/agent-ledger .
 ./bin/agent-ledger report sessions
 ./bin/agent-ledger report sources
 ./bin/agent-ledger report models --since 2026-08-01 --cost estimated
+./bin/agent-ledger report models --last-import --unpriced
 
 # 本机只读面板/API
 ./bin/agent-ledger serve
@@ -49,6 +50,8 @@ import
 status
 doctor
 verify
+repair-codex
+repair-history
 export
 merge
 vacuum
@@ -97,6 +100,10 @@ hash("event:v2", source_product, identity_scope,
 | token、Session、timestamp、直接模型或已知 accounting 冲突 | `rejected`，不覆盖原行 |
 
 普通 import 与 `.aldb` merge 共用同一 reconcile 规则。merge 会先全量 preflight；任一冲突会使整次 merge 零写入。
+
+Codex 将日期目录中的 rollout 移入归档后，导入和合并会核对同一会话的累计用量，跳过已计入的副本。旧账本可运行 [`agent-ledger repair-codex`](docs/cli-reference.md#repair-codex) 只读预览重复数和 Token 总量。
+
+旧账本如曾导入分段或分叉日志，可用 [`agent-ledger repair-history`](docs/cli-reference.md#repair-history) 预览 Codex 继承的累计值和 Claude Code 历史副本。先备份，再按预览执行修复并重导。两条修复命令默认只读。
 
 ## 配置
 

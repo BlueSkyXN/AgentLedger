@@ -132,6 +132,9 @@ func (a *ClaudeAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parse
 
 		if rec.RequestID == "" && rec.NativeEventID != "" {
 			rec.IdentitySubkey = claudeRequestlessSubkey(rec.MessageID, rec.TimestampMs)
+			if candidate.uuid != "" {
+				rec.AccountingProfile = claudeOriginProfile(candidate.uuid, "")
+			}
 		}
 		records = append(records, rec)
 		iterations, _ := candidate.usage["iterations"].([]interface{})
@@ -142,6 +145,9 @@ func (a *ClaudeAdapter) ParseFileWithWarnings(path string) ([]*fingerprint.Parse
 			}
 			advisor := *rec
 			advisor.UsageSegment = "advisor:" + strconv.Itoa(index)
+			if candidate.uuid != "" || candidate.requestID != "" {
+				advisor.AccountingProfile = claudeOriginProfile(firstNonEmpty(candidate.requestID, candidate.uuid), advisor.UsageSegment)
+			}
 			advisor.Model = normalizeClaudeModel(getString(usage, "model"), getString(usage, "speed"))
 			advisor.UsageSpeed = getString(usage, "speed")
 			advisor.InputTokens = getInt64(usage, "input_tokens")
@@ -238,6 +244,10 @@ func claudeTuple(parts ...string) string {
 	return string(encoded)
 }
 
+func claudeOriginProfile(origin, segment string) string {
+	return "claude_usage_v1;origin=" + sha256Hex([]byte(claudeTuple(origin, segment)))
+}
+
 func claudeRequestlessSubkey(messageID string, timestamp int64) string {
 	// Some gateways reuse message IDs; the source timestamp distinguishes their responses.
 	return claudeTuple("requestless", messageID, strconv.FormatInt(timestamp, 10))
@@ -285,6 +295,7 @@ func claudeUsageFromObject(obj map[string]interface{}) (claudeUsageCandidate, bo
 		timestamp:   wrapper["timestamp"],
 		sessionID:   firstNonEmpty(getString(wrapper, "sessionId"), getString(obj, "sessionId")),
 		requestID:   getString(wrapper, "requestId"),
+		uuid:        getString(wrapper, "uuid"),
 		messageID:   getString(msg, "id"),
 		model:       getString(msg, "model"),
 		costUSD:     optionalFloat64(wrapper, "costUSD"),

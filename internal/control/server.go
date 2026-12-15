@@ -20,7 +20,7 @@ import (
 //go:embed embed/placeholder.html
 var embeddedFS embed.FS
 
-const Version = "0.4.2"
+const Version = "0.4.3-dev"
 
 type Options struct {
 	StaticDir string

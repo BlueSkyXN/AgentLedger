@@ -146,7 +146,7 @@ func ComputeIdentity(rec *ParsedRecord) (sessionKey, eventID string, strategy St
 			return "", "", "", "", err
 		}
 	}
-	sessionKey = hashIdentityTuple("session:v1", sourceProduct, sessionSeed)
+	sessionKey = SessionKey(sourceProduct, sessionSeed)
 
 	contentSHA256, err = ComputeContentSHA256(rec)
 	if err != nil {
@@ -211,6 +211,11 @@ func ComputeIdentity(rec *ParsedRecord) (sessionKey, eventID string, strategy St
 	return sessionKey, eventID, strategy, contentSHA256, nil
 }
 
+// SessionKey 接受已经规范化的原生会话 ID 或相对路径。
+func SessionKey(sourceProduct, seed string) string {
+	return hashIdentityTuple("session:v1", sourceProduct, seed)
+}
+
 // AntigravityNativeEventID hashes a typed ID or the v1 untyped form (empty namespace).
 func AntigravityNativeEventID(namespace, id string) string {
 	return hashIdentityTuple("event:v2", model.AntigravitySource, "global", "message", id, namespace)
@@ -219,6 +224,10 @@ func AntigravityNativeEventID(namespace, id string) string {
 func AntigravityRecordEventID(sessionID, subkey string) string {
 	sessionKey := hashIdentityTuple("session:v1", model.AntigravitySource, strings.TrimSpace(sessionID))
 	return hashIdentityTuple("event:v2", model.AntigravitySource, "session", sessionKey, "record", subkey, subkey)
+}
+
+func ClaudeRequestEventID(sessionKey, messageID, requestID string) string {
+	return hashIdentityTuple("event:v2", "claude-code", "session", sessionKey, "message", messageID, messageID+":"+requestID)
 }
 
 func ClaudeRequestlessEventID(sessionKey, messageID string, timestamp int64) string {

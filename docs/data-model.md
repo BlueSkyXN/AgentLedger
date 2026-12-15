@@ -152,9 +152,15 @@ raw_usage_json
 | 已知 accounting method/profile 冲突 | reject |
 | merge 输入的 event/session hash 格式或 content hash 不自洽 | reject |
 
-跨 event ID 的语义去重只接受 `channel=codex`、`source_product=codex-cli`、`identity_strategy=session_record` 或带非空 `turn_id` 的 legacy `session_turn`、`identity_scope=session`、request 粒度且非零的记录。其中 legacy `session_turn` 指早期 Codex parser 用 `task_complete` 的 turn ID 作为该条用量 identity 的记录，同一条用量现在解析为 `session_record`。双方均不能带 native request/message ID，accounting method 必须为 `codex_total_delta`，并提供正数 `source_total_tokens` 与已知 `raw_input_tokens`。匹配比较 Session key、Session ID、Session path ID、turn ID，以及从完整持久化事实重算的 content hash（含 timestamp、模型证据、provider、observability、全部 token 分项、来源累计总量、TTL 和 accounting）。源文件位置、raw hash 与导入时间不参与比较。
+Codex 跨 event ID 的累计用量去重只接受 `channel=codex`、`source_product=codex-cli`、`identity_strategy=session_record` 或带非空 `turn_id` 的 legacy `session_turn`、`identity_scope=session`、request 粒度且非零的记录。其中 legacy `session_turn` 指早期 Codex parser 用 `task_complete` 的 turn ID 作为该条用量 identity 的记录，同一条用量现在解析为 `session_record`。双方均不能带 native request/message ID，accounting method 必须为 `codex_total_delta`，并提供正数 `source_total_tokens` 与已知 `raw_input_tokens`。匹配比较 Session key、Session ID、Session path ID、turn ID，以及从完整持久化事实重算的 content hash（含 timestamp、模型证据、provider、observability、全部 token 分项、来源累计总量、TTL 和 accounting）。源文件位置、raw hash 与导入时间不参与比较。
 
-不同原生事件/消息/请求 ID 不会因同一毫秒和相同 token 被合并，其他来源与非累计样本也不适用此 fallback。跨 ID 的 TTL 或累计值不同，或不满足上述证据条件时，不猜测为同一事件，保留独立记录；同 ID 仍按正常 reconcile 补齐或拒绝冲突，不绕过 `timestamp_conflict`。此规则不重写旧 event ID，也不清理已经存在的重复行。
+Codex 归档会把 `YYYY/MM/DD/<rollout>` 移到 `archived_sessions/<rollout>`。当文件名符合时间与 UUID 格式（可带第二个 UUID），目录日期与文件名一致，且路径派生的 Session key 可复算时，语义去重会将归档路径映射到对应活动路径。原生会话和事件身份均相同的请求也允许这两种路径互换，其他字段仍须通过 reconcile。导入和合并都保留已存 ID。旧账本中已有的成对副本可用 [`repair-codex`](cli-reference.md#repair-codex) 另行核对和清理。
+
+当行号或 turn 身份变化使 event ID 变化时，`codex-v1` 的 `ledger` 记录可能缺少后续才记录的服务档位。导入和合并会先找完整事实一致的记录。若仅缺服务档位，且同一会话、turn、时间、模型证据、来源累计值和全部 Token 分项都能唯一对应，则保留原事件 ID 并补齐档位。先有明确档位时跳过旧版观测。多个候选无法唯一对应时报告 `codex_tier_ambiguous`，两个不同的已知档位不会按此规则合并。归档清理仍要求包含档位在内的完整内容一致。
+
+不同原生事件/消息/请求 ID 不会因同一毫秒和相同 token 被合并，其他来源与非累计样本也不适用此 fallback。跨 ID 的 TTL 或累计值不同，或不满足上述证据条件时，保留独立记录。同 ID 仍按正常 reconcile 补齐或拒绝冲突，不绕过 `timestamp_conflict`。
+
+Claude Code 对带请求 ID 的主消息复算原生事件标识。无请求 ID 的消息有原生 UUID 时，`accounting_profile` 在 `claude_usage_v1` 后追加 `;origin=<摘要>`。顾问调用也使用摘要，纳入 iteration 的位置。摘要参与内容哈希，用于核实跨会话复制的历史。只补齐同一原始记录缺失的证据，保留已存事件 ID。没有来源证据时，不会仅凭相同 Token 合并跨会话消息。
 
 Antigravity 的 `request_id` 保存私有的事件身份哈希集合，分别记录带类型的原生 ID、会话内来源行键及预览版兼容键。import 与 merge 可用已知别名找到首见事件。来源行键只在至少一侧缺原生 ID、会话及用量相符时用于匹配。时间优先级和输出证据保存在 `accounting_profile` 的 `time`、`output` 后缀，参与 content hash。更强证据可补充已入账的时间或分项。
 
