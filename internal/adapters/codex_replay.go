@@ -48,6 +48,7 @@ type codexFileIdentity struct {
 }
 
 type codexSessionMetadata struct {
+	spawned    bool
 	path       string
 	sessionID  string
 	parentID   string
@@ -58,6 +59,7 @@ type codexSessionMetadata struct {
 }
 
 type codexChildReplayPlan struct {
+	ownership      codexOwnership
 	sessionID      string
 	baselineTime   int64
 	baseline       codexUsageSnapshot
@@ -75,6 +77,7 @@ type codexReplayPlan struct {
 }
 
 type codexReplayMatcher struct {
+	ownership            codexOwnership
 	sessionID            string
 	baseline             codexUsageSnapshot
 	phase                codexReplayPhase
@@ -94,19 +97,21 @@ type codexReplayDecision struct {
 }
 
 type codexReplayStats struct {
-	forkFiles               int64
-	parentResolved          int64
-	parentMissing           int64
-	parentAmbiguous         int64
-	exactEvents             int64
-	exactTokens             int64
-	rewrittenEvents         int64
-	rewrittenTokens         int64
-	unresolved              int64
-	fileChanged             int64
-	planFailed              int64
-	accountingPartialEvents int64
-	accountingPartialTokens int64
+	ownershipSkipped, uncertainPrefix, responseCopies         int64
+	duplicateSnapshots, counterCorrections, counterUnresolved int64
+	forkFiles                                                 int64
+	parentResolved                                            int64
+	parentMissing                                             int64
+	parentAmbiguous                                           int64
+	exactEvents                                               int64
+	exactTokens                                               int64
+	rewrittenEvents                                           int64
+	rewrittenTokens                                           int64
+	unresolved                                                int64
+	fileChanged                                               int64
+	planFailed                                                int64
+	accountingPartialEvents                                   int64
+	accountingPartialTokens                                   int64
 }
 
 type codexReplayQuarantineError struct {
@@ -257,15 +262,14 @@ func buildCodexReplayPlan(paths []string) (*codexReplayPlan, codexReplayStats, e
 
 		provenEmptyParentPrefix := status == "resolved" && exactReplayUnavailable == "" && len(parentPrefix) == 0
 		if childPlan.quarantine == "" && !provenEmptyParentPrefix {
-			burstStart, err := detectCodexRewrittenBurst(child.path)
-			if err != nil {
+			if err := inspectCodexOpening(child, &childPlan); err != nil {
 				return nil, stats, fmt.Errorf("inspect Codex replay child: %w", err)
 			}
-			childPlan.burstStartMs = burstStart
-			if status == "missing" && burstStart == 0 {
+			childPlan.ownership.missing = status == "missing" || exactReplayUnavailable != ""
+			if status == "missing" && childPlan.burstStartMs == 0 && childPlan.ownership.own == 0 {
 				stats.unresolved++
 				childPlan.quarantine = "parent session is unavailable and no rewritten burst is provable"
-			} else if exactReplayUnavailable != "" && burstStart == 0 {
+			} else if exactReplayUnavailable != "" && childPlan.burstStartMs == 0 && childPlan.ownership.own == 0 {
 				stats.unresolved++
 				childPlan.quarantine = exactReplayUnavailable + " and no rewritten burst is provable"
 			}
@@ -278,6 +282,12 @@ func buildCodexReplayPlan(paths []string) (*codexReplayPlan, codexReplayStats, e
 func (a *CodexAdapter) ImportDiagnostics() []ImportDiagnostic {
 	stats := a.replayStats
 	return []ImportDiagnostic{
+		{Code: "codex_response_copies", Unit: ImportDiagnosticUnitCount, Count: stats.responseCopies},
+		{Code: "codex_foreign_history", Unit: ImportDiagnosticUnitCount, Count: stats.ownershipSkipped},
+		{Code: "codex_unresolved_prefix", Unit: ImportDiagnosticUnitCount, Count: stats.uncertainPrefix},
+		{Code: "codex_duplicate_snapshot", Unit: ImportDiagnosticUnitCount, Count: stats.duplicateSnapshots},
+		{Code: "codex_counter_correction", Unit: ImportDiagnosticUnitCount, Count: stats.counterCorrections},
+		{Code: "codex_counter_unresolved", Unit: ImportDiagnosticUnitCount, Count: stats.counterUnresolved},
 		{Code: codexDiagnosticForkFiles, Unit: ImportDiagnosticUnitCount, Count: stats.forkFiles},
 		{Code: codexDiagnosticParentResolved, Unit: ImportDiagnosticUnitCount, Count: stats.parentResolved},
 		{Code: codexDiagnosticParentMissing, Unit: ImportDiagnosticUnitCount, Count: stats.parentMissing},
@@ -338,6 +348,7 @@ func (a *CodexAdapter) replayMatcherFor(path string) (*codexReplayMatcher, error
 		return &codexReplayMatcher{phase: codexReplayDone, baseline: plan.baseline, sessionID: plan.sessionID}, nil
 	}
 	return &codexReplayMatcher{
+		ownership:    plan.ownership,
 		phase:        codexReplayMatchingParent,
 		parentPrefix: plan.parentPrefix,
 		burstStartMs: plan.burstStartMs,
@@ -499,6 +510,7 @@ func readCodexSessionMetadata(path string) (codexSessionMetadata, error) {
 		getString(payload, "forked_from_id"),
 		getNestedString(payload, "source", "subagent", "thread_spawn", "parent_thread_id"),
 	)
+	item.spawned = getNestedString(payload, "source", "subagent", "thread_spawn", "parent_thread_id") != ""
 	item.forkedAtMs = extractCodexTimestamp(obj)
 	item.ordinal = getInt64(obj, "ordinal")
 	if payload["history_base"] != nil {
@@ -550,40 +562,6 @@ func readCodexReplayUsage(path string) ([]codexReplayUsage, error) {
 		}
 	}
 	return result, scanner.Err()
-}
-
-func detectCodexRewrittenBurst(path string) (int64, error) {
-	f, err := openCodexRolloutFile(path)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-
-	scanner := newJSONLLineReader(f)
-	state := codexReplayUsageState{}
-	var first codexReplayUsage
-	hasFirst := false
-	for scanner.Scan() {
-		var obj map[string]interface{}
-		if err := json.Unmarshal(scanner.Bytes(), &obj); err != nil {
-			continue
-		}
-		usage, status := extractCodexReplayUsage(obj, &state)
-		if status != codexReplayUsageComparable {
-			continue
-		}
-		if !hasFirst {
-			first = usage
-			hasFirst = true
-			continue
-		}
-		delta := usage.TimestampMs - first.TimestampMs
-		if first.TimestampMs > 0 && usage.TimestampMs > 0 && delta >= 0 && delta <= codexReplayBurstPauseMs {
-			return first.TimestampMs, nil
-		}
-		return 0, nil
-	}
-	return 0, scanner.Err()
 }
 
 func codexReplayPrefixAt(stream []codexReplayUsage, forkedAtMs int64) ([]codexReplayUsage, bool) {

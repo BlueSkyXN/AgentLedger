@@ -67,6 +67,10 @@ type ParsedRecord struct {
 	UsageSegment          string
 	CoverageStartMs       int64
 	SupersededRecords     []*ParsedRecord
+	// 仅在导入中核对旧解析器已保留的同一回复内容块，不进入身份或数据库。
+	ResponseBlocks []*ParsedRecord
+	// 经相邻用量核对的原生响应，只用于本轮处理。
+	ResponseID string
 
 	SourceProduct         string
 	ObservabilityLevel    string

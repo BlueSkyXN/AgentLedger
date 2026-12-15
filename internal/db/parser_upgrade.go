@@ -41,7 +41,7 @@ func canonicalParserEvent(event *model.UsageEvent) *model.UsageEvent {
 
 func migrateClaudeRequestlessEvent(tx *sql.Tx, incoming *model.UsageEvent) error {
 	if incoming.Channel != "claude" || incoming.SourceProduct != "claude-code" ||
-		incoming.ParserVersion != "claude-v2" || incoming.RequestID != "" || incoming.MessageID == "" ||
+		(incoming.ParserVersion != "claude-v2" && incoming.ParserVersion != "claude-v3") || incoming.RequestID != "" || incoming.MessageID == "" ||
 		incoming.EventID != fingerprint.ClaudeRequestlessEventID(incoming.SessionKey, incoming.MessageID, incoming.TimestampMs) {
 		return nil
 	}

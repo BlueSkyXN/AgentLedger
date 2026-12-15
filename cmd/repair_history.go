@@ -19,6 +19,13 @@ var repairHistoryCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		responses, _ := cmd.Flags().GetBool("responses")
+		if !responses && (cmd.Flags().Changed("expect") || cmd.Flags().Changed("json")) {
+			return errors.New("--expect and --json require --responses")
+		}
+		if apply && responses && !cmd.Flags().Changed("expect") {
+			return errors.New("run audit and supply --expect with the reviewed digest")
+		}
 		open, label := db.OpenReadOnlyV3, "Preview"
 		if apply {
 			open, label = db.OpenReadWriteV3, "Applied"
@@ -28,6 +35,9 @@ var repairHistoryCmd = &cobra.Command{
 			return err
 		}
 		defer database.Close()
+		if responses {
+			return reviewUsage(cmd, cfg, database, nil, apply)
+		}
 		var changes []model.CodexHistoryCorrection
 		var origins map[string]string
 		if c := cfg.Agents.Codex; c.Enabled {

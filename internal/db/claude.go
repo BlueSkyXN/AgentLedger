@@ -72,3 +72,25 @@ func claudePathAlias(a, b *model.UsageEvent) bool {
 		b.SessionKey == fingerprint.SessionKey(b.SourceProduct, b.SessionID) && a.AccountingProfile == claudeProfile &&
 		(b.AccountingProfile == claudeProfile || claudeOrigin(b) != "")
 }
+
+// 已核对的同一回复追加内容块时允许输出增长。旧片段再次出现不能回退
+// 完整回复，其他 Token 冲突仍由常规 reconcile 拒绝。
+func claudeResponseGrowth(small, large *model.UsageEvent) bool {
+	return large.ParserVersion == "claude-v3" && large.Channel == "claude" && small.RequestID == "" && large.RequestID == "" &&
+		large.MessageID == small.MessageID && large.RawSHA256 == small.RawSHA256 && isCanonicalSHA256(large.RawSHA256) &&
+		large.AccountingProfile == small.AccountingProfile && claudeOrigin(large) != "" &&
+		large.ModelNormalized == small.ModelNormalized && large.ModelRaw == small.ModelRaw && large.Provider == small.Provider &&
+		large.InputTokens == small.InputTokens && large.CacheReadTokens == small.CacheReadTokens &&
+		large.CacheCreationTokens == small.CacheCreationTokens && large.ReasoningTokens == small.ReasoningTokens &&
+		large.OutputTokens > small.OutputTokens && large.TotalTokens-small.TotalTokens == large.OutputTokens-small.OutputTokens &&
+		!optionalIntConflict(small.CacheCreation1hTokens, large.CacheCreation1hTokens)
+}
+
+func claudeResponseAlias(first, block, stored *model.UsageEvent) bool {
+	return first.ParserVersion == "claude-v3" && first.RequestID == "" && block.RequestID == "" &&
+		claudeOrigin(first) != "" && claudeOrigin(block) != "" && first.SessionKey == block.SessionKey &&
+		first.SessionID == block.SessionID && first.MessageID == block.MessageID && first.TimestampMs <= block.TimestampMs &&
+		first.ModelNormalized == block.ModelNormalized && first.ModelRaw == block.ModelRaw && first.Provider == block.Provider &&
+		sameTokenUsage(first, block) && !optionalIntConflict(first.CacheCreation1hTokens, block.CacheCreation1hTokens) &&
+		block.ContentSHA256 == stored.ContentSHA256 && block.RawSHA256 == stored.RawSHA256
+}

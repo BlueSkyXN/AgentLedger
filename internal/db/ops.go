@@ -82,15 +82,20 @@ func (d *Database) FinishImportRunWithStatus(runID string, filesScanned, eventsA
 // A rejected event is never written and returns status "rejected" plus a
 // *RejectError so import can count it and continue the rest of the run.
 func (d *Database) UpsertEvent(event *model.UsageEvent) (string, error) {
-	return d.upsertEvent(event, nil)
+	return d.upsertEvent(event, nil, nil)
 }
 
 // UpsertEventReplacing atomically replaces source records proven to be covered by a summary.
 func (d *Database) UpsertEventReplacing(event *model.UsageEvent, coveredIDs []string) (string, error) {
-	return d.upsertEvent(event, coveredIDs)
+	return d.upsertEvent(event, coveredIDs, nil)
 }
 
-func (d *Database) upsertEvent(event *model.UsageEvent, coveredIDs []string) (status string, err error) {
+// UpsertClaudeResponse 兼容旧版只保留完整末块的情况。识别已有用量，不删除旧行。
+func (d *Database) UpsertClaudeResponse(event *model.UsageEvent, blocks []*model.UsageEvent) (string, error) {
+	return d.upsertEvent(event, nil, blocks)
+}
+
+func (d *Database) upsertEvent(event *model.UsageEvent, coveredIDs []string, blocks []*model.UsageEvent) (status string, err error) {
 	incoming := canonicalParserEvent(normalizedEvent(event))
 	if err := ValidateEvent(incoming); err != nil {
 		return ReconcileRejected, err
@@ -116,6 +121,21 @@ func (d *Database) upsertEvent(event *model.UsageEvent, coveredIDs []string) (st
 	}
 	if err != nil {
 		return "", err
+	}
+	if len(blocks) > 0 && (existing == nil || existing.AccountingProfile != incoming.AccountingProfile) {
+		for _, block := range blocks {
+			if existing != nil && existing.EventID != block.EventID {
+				continue
+			}
+			alias, lookupErr := reviewedObservation(tx, block)
+			if lookupErr != nil {
+				return "", lookupErr
+			}
+			if alias != nil && claudeResponseAlias(incoming, block, alias) {
+				_ = tx.Rollback()
+				return ReconcileSkipped, nil
+			}
+		}
 	}
 	if isAntigravityEvent(incoming) {
 		existing, err = selectAntigravityMatch(tx, incoming, existing)
@@ -414,6 +434,16 @@ func reconcile(existing, incoming *model.UsageEvent) (*model.UsageEvent, string,
 	}
 	if existing.EventGranularity != incoming.EventGranularity {
 		return nil, ReconcileRejected, reject("granularity_conflict")
+	}
+	if claudeResponseGrowth(incoming, existing) {
+		return existing, ReconcileSkipped, nil
+	}
+	if claudeResponseGrowth(existing, incoming) {
+		projected := *existing
+		projected.ParserVersion = incoming.ParserVersion
+		projected.OutputTokens, projected.TotalTokens = incoming.OutputTokens, incoming.TotalTokens
+		existing = &projected
+		upgraded = true
 	}
 	if !sameTokenUsage(existing, incoming) || optionalIntConflict(existing.SourceTotalTokens, incoming.SourceTotalTokens) || optionalIntConflict(existing.RawInputTokens, incoming.RawInputTokens) || optionalIntConflict(existing.CacheCreation1hTokens, incoming.CacheCreation1hTokens) {
 		return nil, ReconcileRejected, reject("token_conflict")
