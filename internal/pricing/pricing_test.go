@@ -14,12 +14,12 @@ func TestDefaultProfileLoads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load default profile: %v", err)
 	}
-	if profile.ID != "agentledger-pricing-2026-11-24-r2" || profile.CheckedAt != "2026-11-24" || len(profile.Rules) == 0 {
+	if profile.ID != "agentledger-pricing-2026-12-15-r2" || profile.CheckedAt != "2026-12-15" || len(profile.Rules) == 0 {
 		t.Fatalf("unexpected profile ID=%q checked_at=%q rules=%d", profile.ID, profile.CheckedAt, len(profile.Rules))
 	}
 }
 
-func TestDefaultProfilePricesGPT62(t *testing.T) {
+func TestDefaultProfilePricesGPT62And63Astra(t *testing.T) {
 	profile, err := LoadDefaultProfile()
 	if err != nil {
 		t.Fatal(err)
@@ -49,6 +49,7 @@ func TestDefaultProfilePricesGPT62(t *testing.T) {
 		}{
 			{"gpt-6.2-sol", tt.solMicroUSD},
 			{"gpt-6.2-astra", tt.astraMicroUSD},
+			{"gpt-6.3-astra", tt.astraMicroUSD},
 		} {
 			t.Run(modelCase.id+"/"+tt.name, func(t *testing.T) {
 				event := Event{
@@ -67,6 +68,34 @@ func TestDefaultProfilePricesGPT62(t *testing.T) {
 					t.Fatalf("estimate=%+v err=%v, want rule %q and %d micro USD", got, err, modelCase.id+tt.ruleSuffix, modelCase.cost)
 				}
 			})
+		}
+	}
+}
+
+func TestGLM54UsesGLM53RatesAcrossChannels(t *testing.T) {
+	profile, err := LoadDefaultProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	estimator, err := NewEstimator(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []Event{
+		{Model: "GLM-5.4", Provider: "zai", Channel: "zcode", InputTokens: 1_000_000},
+		{Model: "glm-5.4", Provider: "openai", Channel: "codex", CacheReadTokens: 1_000_000},
+		{Model: "glm-5.4-1m", Channel: "zcode", OutputTokens: 1_000_000},
+	} {
+		got, err := estimator.Estimate(event)
+		event.Model = "glm-5.3"
+		want, refErr := estimator.Estimate(event)
+		if err != nil || refErr != nil || !got.Priced || got.RuleID != "glm-5.4" || got.CostMicroUSD != want.CostMicroUSD {
+			t.Fatalf("GLM-5.4=%+v (%v), GLM-5.3=%+v (%v)", got, err, want, refErr)
+		}
+	}
+	for _, id := range []string{"glm-5.4-flash", "gpt-6.3-sol"} {
+		if match := estimator.Resolve(Event{Model: id}); match.Rule != nil {
+			t.Fatalf("unexpected alias %s -> %s", id, match.RuleID)
 		}
 	}
 }
@@ -805,7 +834,7 @@ func TestDefaultProfilePricesCurrentModelIDs(t *testing.T) {
 			wantMicroUSD: 417_500,
 		},
 		{
-			name: "gemini 4 argon introductory rate",
+			name: "gemini 4 argon standard rate",
 			event: Event{
 				Model:           "gemini-4-argon",
 				InputTokens:     100_000,
@@ -814,10 +843,10 @@ func TestDefaultProfilePricesCurrentModelIDs(t *testing.T) {
 				TimestampMs:     1796054400000, // 2026-11-30
 			},
 			wantRuleID:   "gemini-4-argon",
-			wantMicroUSD: 1_210_000,
+			wantMicroUSD: 2_420_000,
 		},
 		{
-			name: "gemini 4 argon doubled rate from december",
+			name: "gemini 4 argon standard rate after december",
 			event: Event{
 				Model:           "gemini-4-argon",
 				InputTokens:     100_000,
@@ -825,7 +854,7 @@ func TestDefaultProfilePricesCurrentModelIDs(t *testing.T) {
 				CacheReadTokens: 100_000,
 				TimestampMs:     1796083200000, // 2026-12-01
 			},
-			wantRuleID:   "gemini-4-argon-2026-12",
+			wantRuleID:   "gemini-4-argon",
 			wantMicroUSD: 2_420_000,
 		},
 		{
@@ -931,6 +960,9 @@ func TestDefaultProfileUsesExactAliasesAndContextBoundaries(t *testing.T) {
 		{name: "terra 6.1 above 272k is long", event: Event{Model: "gpt-6.1-terra", InputTokens: 272_001}, wantRuleID: "gpt-6.1-terra-long", wantPriced: true},
 		{name: "haiku 5.5 at 100k stays short", event: Event{Model: "claude-haiku-5-5", InputTokens: 100_000}, wantRuleID: "claude-haiku-5-5", wantPriced: true},
 		{name: "haiku 5.5 above 100k is long", event: Event{Model: "claude-haiku-5.5", InputTokens: 100_001}, wantRuleID: "claude-haiku-5-5-long", wantPriced: true},
+		{name: "tx deepseek v4.1 flash alias", event: Event{Model: "tx-deepseek-v4-1-flash", Channel: "zcode", CacheReadTokens: 1_000_000}, wantRuleID: "deepseek-flash", wantPriced: true},
+		{name: "tx deepseek v4 pro alias", event: Event{Model: "tx-deepseek-v4-pro", Channel: "zcode", OutputTokens: 1_000_000}, wantRuleID: "deepseek-v4-pro", wantPriced: true},
+		{name: "origin deepseek v4.1 flash keeps gateway rates", event: Event{Model: "origin-deepseek-v4-1-flash", InputTokens: 1}, wantRuleID: "origin-deepseek-v4-1-flash", wantPriced: true},
 		{name: "zj deepseek v4 pro prefix", event: Event{Model: "zj-deepseek-v4-pro", InputTokens: 1}, wantRuleID: "deepseek-v4-pro", wantPriced: true},
 		{name: "zj deepseek v4 flash prefix", event: Event{Model: "zj-deepseek-v4-flash", InputTokens: 1}, wantRuleID: "deepseek-v4-flash", wantPriced: true},
 		{name: "grok 4.7 stays standard", event: Event{Model: "grok-4.7", InputTokens: 1}, wantRuleID: "grok-4.7", wantPriced: true},
@@ -1444,7 +1476,7 @@ func TestDefaultProfilePricesAntigravityModels(t *testing.T) {
 		wantMicroUSD int64
 	}{
 		{
-			name: "gemini 4 carbon introductory rate",
+			name: "gemini 4 carbon standard rate",
 			event: Event{
 				Model:           "gemini-4-carbon",
 				InputTokens:     100_000,
@@ -1453,10 +1485,10 @@ func TestDefaultProfilePricesAntigravityModels(t *testing.T) {
 				TimestampMs:     1796054400000, // 2026-11-30
 			},
 			wantRuleID:   "gemini-4-carbon",
-			wantMicroUSD: 1_210_000,
+			wantMicroUSD: 2_420_000,
 		},
 		{
-			name: "gemini 4 carbon doubled rate from december",
+			name: "gemini 4 carbon standard rate after december",
 			event: Event{
 				Model:           "gemini-4-carbon",
 				InputTokens:     100_000,
@@ -1464,7 +1496,7 @@ func TestDefaultProfilePricesAntigravityModels(t *testing.T) {
 				CacheReadTokens: 100_000,
 				TimestampMs:     1796083200000, // 2026-12-01
 			},
-			wantRuleID:   "gemini-4-carbon-2026-12",
+			wantRuleID:   "gemini-4-carbon",
 			wantMicroUSD: 2_420_000,
 		},
 		{
