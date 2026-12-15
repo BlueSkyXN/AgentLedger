@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "id": "agentledger-pricing-2026-12-15-r2",
+  "id": "agentledger-pricing-2026-12-15-r3",
   "currency": "USD",
   "unit": "usd_per_1m_tokens",
   "checked_at": "2026-12-15",
@@ -595,6 +595,59 @@
       "as_of": "2026-11-24"
     },
     {
+      "id": "gpt-6-astra-ultrafast-long",
+      "model_patterns": [
+        "gpt-6-astra"
+      ],
+      "priority": 160,
+      "basis": "api_equivalent",
+      "condition": {
+        "min_input_side_tokens": 272001,
+        "service_tier": [
+          "ultrafast"
+        ]
+      },
+      "rates": {
+        "input": 120.0,
+        "cached_input": 12.0,
+        "cache_write": 150.0,
+        "output": 450.0
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "Estimated with the ccusage Ultrafast override of 6x the corresponding standard rates. Applies only to an explicitly recorded tier.",
+      "model_id": "gpt-6-astra",
+      "source_url": "https://github.com/ccusage/ccusage/blob/61271ec678b31137d112d03581962e820a2017fb/rust/crates/ccusage-core/src/ultrafast-multiplier-overrides.json",
+      "as_of": "2026-12-15"
+    },
+    {
+      "id": "gpt-6-astra-ultrafast",
+      "model_patterns": [
+        "gpt-6-astra"
+      ],
+      "priority": 150,
+      "basis": "api_equivalent",
+      "condition": {
+        "service_tier": [
+          "ultrafast"
+        ]
+      },
+      "rates": {
+        "input": 60.0,
+        "cached_input": 6.0,
+        "cache_write": 75.0,
+        "output": 300.0
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "Estimated with the ccusage Ultrafast override of 6x the corresponding standard rates. Applies only to an explicitly recorded tier.",
+      "model_id": "gpt-6-astra",
+      "source_url": "https://github.com/ccusage/ccusage/blob/61271ec678b31137d112d03581962e820a2017fb/rust/crates/ccusage-core/src/ultrafast-multiplier-overrides.json",
+      "as_of": "2026-12-15"
+    },
+    {
       "id": "gpt-6-astra-fast-long",
       "model_patterns": [
         "gpt-6-astra"
@@ -697,6 +750,59 @@
       "source_url": "https://developers.openai.com/api/docs/pricing",
       "pricing_notes_url": "https://developers.openai.com/api/docs/models/gpt-6-astra",
       "as_of": "2026-09-07"
+    },
+    {
+      "id": "gpt-6.1-sol-ultrafast-long",
+      "model_patterns": [
+        "gpt-6.1-sol"
+      ],
+      "priority": 160,
+      "basis": "api_equivalent",
+      "condition": {
+        "min_input_side_tokens": 272001,
+        "service_tier": [
+          "ultrafast"
+        ]
+      },
+      "rates": {
+        "input": 24.0,
+        "cached_input": 1.2,
+        "cache_write": 30.0,
+        "output": 90.0
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "Estimated with the ccusage Ultrafast override of 6x the corresponding standard rates. Applies only to an explicitly recorded tier.",
+      "model_id": "gpt-6.1-sol",
+      "source_url": "https://github.com/ccusage/ccusage/blob/61271ec678b31137d112d03581962e820a2017fb/rust/crates/ccusage-core/src/ultrafast-multiplier-overrides.json",
+      "as_of": "2026-12-15"
+    },
+    {
+      "id": "gpt-6.1-sol-ultrafast",
+      "model_patterns": [
+        "gpt-6.1-sol"
+      ],
+      "priority": 150,
+      "basis": "api_equivalent",
+      "condition": {
+        "service_tier": [
+          "ultrafast"
+        ]
+      },
+      "rates": {
+        "input": 12.0,
+        "cached_input": 0.6,
+        "cache_write": 15.0,
+        "output": 60.0
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "estimated",
+      "notes": "Estimated with the ccusage Ultrafast override of 6x the corresponding standard rates. Applies only to an explicitly recorded tier.",
+      "model_id": "gpt-6.1-sol",
+      "source_url": "https://github.com/ccusage/ccusage/blob/61271ec678b31137d112d03581962e820a2017fb/rust/crates/ccusage-core/src/ultrafast-multiplier-overrides.json",
+      "as_of": "2026-12-15"
     },
     {
       "id": "gpt-6.1-sol-fast-long",
@@ -2830,6 +2936,26 @@
       "model_id": "gemini-4-hydrogen",
       "source_url": "https://aistudio.google.com/docs/pricing",
       "as_of": "2026-11-12"
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "model_patterns": [
+        "gemini-3.5-flash-lite"
+      ],
+      "priority": 30,
+      "basis": "official_model_list_price",
+      "rates": {
+        "input": 0.3,
+        "cached_input": 0.03,
+        "output": 2.5
+      },
+      "reasoning_policy": "included_in_output",
+      "cache_write_assumption": "treat_as_input",
+      "confidence": "partial",
+      "notes": "Standard tier. Output includes thinking. Cache storage time and grounding charges are unavailable.",
+      "model_id": "gemini-3.5-flash-lite",
+      "source_url": "https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite",
+      "as_of": "2026-12-15"
     },
     {
       "id": "gemini-2.5-pro",

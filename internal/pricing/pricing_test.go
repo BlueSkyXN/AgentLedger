@@ -14,7 +14,7 @@ func TestDefaultProfileLoads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load default profile: %v", err)
 	}
-	if profile.ID != "agentledger-pricing-2026-12-15-r2" || profile.CheckedAt != "2026-12-15" || len(profile.Rules) == 0 {
+	if profile.ID != "agentledger-pricing-2026-12-15-r3" || profile.CheckedAt != "2026-12-15" || len(profile.Rules) == 0 {
 		t.Fatalf("unexpected profile ID=%q checked_at=%q rules=%d", profile.ID, profile.CheckedAt, len(profile.Rules))
 	}
 }
@@ -1606,5 +1606,40 @@ func TestDefaultProfilePricesAntigravityModels(t *testing.T) {
 				t.Fatalf("got %+v, want rule=%q cost=%d", estimate, tt.wantRuleID, tt.wantMicroUSD)
 			}
 		})
+	}
+}
+
+func TestFlashLiteAndExplicitUltrafastPricing(t *testing.T) {
+	p, err := LoadDefaultProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := NewEstimator(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, rule                string
+		input, read, output, cost int64
+	}{
+		{"gemini-3.5-flash-lite", "gemini-3.5-flash-lite", 1000000, 1000000, 1000000, 2830000},
+		{"gpt-6-astra", "gpt-6-astra-ultrafast", 1000, 200, 50, 76200},
+		{"gpt-6-astra", "gpt-6-astra-ultrafast-long", 50000, 250000, 1000, 9450000},
+		{"gpt-6.1-sol", "gpt-6.1-sol-ultrafast", 1000, 200, 50, 15120},
+		{"gpt-6.1-sol", "gpt-6.1-sol-ultrafast-long", 50000, 250000, 1000, 1590000},
+		{"gpt-6.1-terra", "gpt-6.1-terra", 1000, 0, 0, 1000},
+	} {
+		ev := Event{Model: tt.name, Channel: "codex", AccountingProfile: model.AccountingProfileWithTier("ledger", "ULTRAFAST"), InputTokens: tt.input, CacheReadTokens: tt.read, OutputTokens: tt.output}
+		if tt.name == "gemini-3.5-flash-lite" {
+			ev.Channel = "antigravity"
+			ev.AccountingProfile = ""
+		}
+		got, err := e.Estimate(ev)
+		if err != nil || got.RuleID != tt.rule || got.CostMicroUSD != tt.cost {
+			t.Errorf("model %s got %+v %v", tt.name, got, err)
+		}
+	}
+	if e.Resolve(Event{Model: "gemini-3.5-flash-lite@eu"}).RuleID == "gemini-3.5-flash-lite" {
+		t.Error("regional SKU matched standard tier")
 	}
 }
