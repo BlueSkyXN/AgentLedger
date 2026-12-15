@@ -364,6 +364,7 @@ func importParsedRecords(database *db.Database, adapterName string, records []*f
 	skipped := 0
 	rejected := 0
 	var warnings []string
+	var antigravityEvents []*model.UsageEvent
 	for _, rec := range records {
 		normalized, modelProvider, _ := adapters.NormalizeModelName(rec.Model)
 		if rec.ModelNormalized != "" {
@@ -480,6 +481,10 @@ func importParsedRecords(database *db.Database, adapterName string, records []*f
 			UpdatedAtMs:           nowMs,
 		}
 
+		if adapterName == model.AntigravitySource {
+			antigravityEvents = append(antigravityEvents, event)
+			continue
+		}
 		var coveredIDs []string
 		for _, covered := range rec.SupersededRecords {
 			if _, id, _, _, err := fingerprint.ComputeIdentity(covered); err == nil {
@@ -509,6 +514,26 @@ func importParsedRecords(database *db.Database, adapterName string, records []*f
 			rejected++
 		default:
 			skipped++
+		}
+	}
+	if len(antigravityEvents) != 0 {
+		result, err := database.ImportAntigravity(antigravityEvents)
+		if err != nil {
+			warning := fmt.Sprintf("%s database write failed: %v", adapterName, err)
+			warnings = append(warnings, warning)
+			fmt.Fprintf(os.Stderr, "Warning: %s\n", warning)
+		} else {
+			added += result.Added
+			updated += result.Updated
+			skipped += result.Skipped
+			rejected += result.Rejected
+			for _, conflict := range result.Conflicts {
+				warning := fmt.Sprintf("%s record rejected: event rejected: %s", adapterName, conflict.Code)
+				for range conflict.Count {
+					warnings = append(warnings, warning)
+					fmt.Fprintf(os.Stderr, "Warning: %s\n", warning)
+				}
+			}
 		}
 	}
 	return added, updated, skipped, rejected, warnings

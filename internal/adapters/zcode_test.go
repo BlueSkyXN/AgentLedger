@@ -384,6 +384,39 @@ func TestZCodeSkipsUnusableRows(t *testing.T) {
 	}
 }
 
+func TestZCodeKeepsConfirmedUsageWithInconsistentReasoning(t *testing.T) {
+	path := writeZCodeFixtureDatabase(t, t.TempDir(), "db.sqlite")
+	conn, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zcodeInsertSession(t, conn, "s", "project", "project")
+	total := int64(120)
+	row := zcodeFixtureRow{id: "confirmed", session: "s", model: "glm-5.4", status: "completed", startedAt: 1788775742402,
+		input: 100, output: 20, reasoning: 23, cacheRead: 60, cacheCreate: 5, providerTotal: &total}
+	zcodeInsertRow(t, conn, row)
+	row.id, row.cacheRead = "bad-cache", 96
+	zcodeInsertRow(t, conn, row)
+	row.id, row.cacheRead, total = "bad-total", 60, 121
+	zcodeInsertRow(t, conn, row)
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a := NewZCodeAdapter()
+	records, warnings, err := a.ParseFileWithWarnings(path)
+	if err != nil || len(records) != 1 || len(warnings) != 1 {
+		t.Fatalf("records=%d warnings=%v err=%v", len(records), warnings, err)
+	}
+	got := records[0]
+	if got.NativeEventID != "confirmed" || got.InputTokens != 35 || got.OutputTokens != 20 || got.CacheReadTokens != 60 ||
+		got.CacheCreationTokens != 5 || got.ReasoningTokens != 0 || got.TotalTokens != 120 || got.ObservabilityLevel != "partial" {
+		t.Fatalf("unexpected token split: %+v", got)
+	}
+	if ds := a.ImportDiagnostics(); len(ds) != 3 || ds[0].Code != "zcode_reasoning_split_unknown" || ds[0].Count != 1 {
+		t.Fatalf("unexpected diagnostics: %+v", ds)
+	}
+}
+
 func TestZCodeImportsTerminalStatusesWithUsage(t *testing.T) {
 	path := writeZCodeFixtureDatabase(t, t.TempDir(), "db.sqlite")
 	conn, err := sql.Open("sqlite3", path)
